@@ -36,8 +36,11 @@ body.data-tab-active .mobile-result{display:none}
  #dataPanel{grid-column:1/-1}
  .data-actions{display:grid;grid-template-columns:minmax(0,1fr)}
 }
-.expense-conflict{border:1px solid var(--red);border-left:4px solid var(--red);border-radius:8px;padding:10px 12px;background:#fff4f2;color:#822f28}
-.expense-conflict:empty{display:none}
+.expense-conflict,.expense-resolution{border-left:3px solid #ac853c;padding:6px 10px;background:#fff9ec}
+.expense-conflict:empty,.expense-balance:empty,[data-expense-resolution][hidden],[data-expense-resolution] [hidden]{display:none}
+.expense-balance{font-weight:650;margin:8px 0}
+.expense-resolution{margin:8px 0 12px}
+.expense-resolution p{margin:0 0 8px}
 </style></head>
 <body><header class="site-header"><div class="shell"><a class="site-brand" href="https://aimytime.ru/">AI My Time</a><nav class="site-links" aria-label="Навигация сайта"><a href="https://aimytime.ru/#solutions">Решения</a><a href="https://aimytime.ru/#amocrm">amoCRM</a><a href="https://aimytime.ru/#articles">Статьи</a><a href="https://aimytime.ru/about">О проекте</a><a href="https://aimytime.ru/contacts">Контакты</a></nav></div></header>
 <main class="shell"><section class="hero"><small>Факторный анализ и моделирование прибыли бизнеса</small><h1>Анатомия прибыли</h1><p>Посмотрите, за счёт каких показателей бизнес зарабатывает, что меняет прибыль и какие сценарии приближают вас к финансовой цели.</p></section>
@@ -62,7 +65,7 @@ body.data-tab-active .mobile-result{display:none}
 <footer class="calculator-end">Расчёты показывают прибыль, а не движение денег. Налоги в прогнозе оцениваются упрощённо.</footer></main><section class="products" id="products"><div class="shell"><h2>Другие инструменты развития вашего бизнеса</h2><div class="product-grid"><article id="product-agents"><h3>ИИ-агенты</h3><p>Цифровые помощники для интеллектуальных и операционных задач.</p><a class="btn product-link" data-product="agents" href="https://aimytime.ru/solutions/ai-agent">Подробнее об ИИ-агентах</a></article><article id="product-auto"><h3>CRM и автоматизация</h3><p>Организация работы с заявками, продажами и рабочими процессами.</p><a class="btn product-link" data-product="automation" href="https://aimytime.ru/#amocrm">Подробнее об автоматизации</a></article><article id="product-growth"><h3>Маркетинг и развитие</h3><p>Исследование рынка, продуктовая стратегия и организация продаж.</p><a class="btn product-link" data-product="growth" href="https://aimytime.ru/solutions/demand-radar">Радар спроса</a></article></div></div></section><footer class="site-footer"><b>AI My Time</b><nav aria-label="Документы сайта"><a href="https://aimytime.ru/privacy">Политика обработки персональных данных</a><a href="https://aimytime.ru/offer">Публичная оферта</a></nav></footer><div id="mobileResult" class="mobile-result"><div><span id="mobileLabel">Прибыль</span><strong id="mobileValue">—</strong></div><button class="btn primary" id="mobileJump">К результату ↓</button></div>
 <script>
 'use strict';
-const $=id=>document.getElementById(id); const num=(n)=>Number.isFinite(+n)?+n:0; const fmt=(n,d=0)=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:d,minimumFractionDigits:0}).format(n);const money=n=>fmt(n,2)+' ₽';const pct=n=>fmt(n*100,1)+'%';const signed=n=>(n>0?'+':n<0?'−':'')+money(Math.abs(n));const cls=n=>n>=0?'positive':'negative';const clone=x=>JSON.parse(JSON.stringify(x));const EPS=1e-8;
+const $=id=>document.getElementById(id); const num=(n)=>Number.isFinite(+n)?+n:0; const fmt=(n,d=0)=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:d,minimumFractionDigits:0}).format(n);const money=n=>fmt(n,2)+' ₽';const pct=n=>fmt(n*100,2)+'%';const signed=n=>(n>0?'+':n<0?'−':'')+money(Math.abs(n));const cls=n=>n>=0?'positive':'negative';const clone=x=>JSON.parse(JSON.stringify(x));const EPS=1e-8;
 const periodKeys = ['newN', 'repN', 'newR', 'repR', 'otherR', 'materials', 'varPay', 'fixedPay', 'rent', 'ads', 'fixedOther', 'contentCosts', 'taxes', 'otherE', 'paid', 'other', 'orgLeads', 'orgReach', 'orgVisits', 'orgVia', 'handled', 'booked', 'carry', 'reach', 'imp', 'clicks', 'eligible', 'returning', 'repFromBase', 'cap', 'hNew', 'hRep', 'revenueTotal', 'expenseTotal', 'totalLeads', 'soldLeads'];
 
 let base,first,second,sc=null,active='base',periods={},editWhich='b',factorTimer=null;
@@ -72,6 +75,9 @@ const variableCosts={
  taxes:{rate:'taxRate',zero:'taxZero',result:'tax'}
 };
 const variableByRate=Object.fromEntries(Object.values(variableCosts).map(cost=>[cost.rate,cost]));
+const expenseNames={materials:'Материалы и себестоимость',varPay:'Переменный ФОТ',
+ fixedPay:'Постоянный ФОТ',ads:'Реклама',rent:'Аренда',taxes:'Налоги',
+ fixedOther:'Прочие постоянные расходы',contentCosts:'Расходы на контент',otherE:'Остальные расходы'};
 const expenseKeys = ['materials','varPay','fixedPay','rent','ads','fixedOther','contentCosts','taxes','otherE'];
 const hasSourceBreakdown=d=>['paid','other','orgLeads'].some(k=>known(d[k]));
 const countKeys = new Set(['newN','repN','totalLeads','soldLeads','paid','other','orgLeads','orgReach','orgVisits','orgVia','handled','booked','carry','reach','imp','clicks','eligible','returning','repFromBase','org','repOther']);
@@ -89,33 +95,59 @@ const groupsForm=[
  {name:'Быстрый расчёт прибыли', fields:[['revenueTotal','Общая выручка','₽',1000],['expenseTotal','Все расходы за месяц','₽',1000]], note:'Для чистой прибыли заполните оба итога. Если введён итог, детализация не прибавляется к нему. Если заполняете только детализацию, укажите все суммы: где расходов или выручки не было, поставьте 0.'},
  {name:'Работа с заявками', fields:[['totalLeads','Все входящие заявки','шт.',1],['handled','Обработанные заявки','шт.',1],['soldLeads','Из этих заявок завершились продажей','шт.',1]], note:'Считайте уникальные заявки одного периода. Не включайте в последнее поле продажи из заявок прошлых месяцев. Разбивку по источникам можно не указывать.'},
  {name:'Продажи и выручка',fields:[['newN','Первичные продажи','шт.',1],['newR','Выручка от первичных продаж','₽',1000],['repN','Повторные продажи','шт.',1],['repR','Выручка от повторных продаж','₽',1000],['otherR','Другая выручка бизнеса (необязательно)','₽',1000]],note:'Выручка после скидок и возвратов. Другая выручка — доход не от первичных и повторных продаж, например от сдачи рабочих мест в аренду. Не указывайте повторно уже учтённые суммы.'},
- {name:'Расходы по статьям',optional:true,note:'Уточнение статей распределяет указанную общую сумму расходов, не увеличивая её. Если статья неизвестна, оставьте поле пустым; если расхода не было, укажите 0. Не включайте одну сумму в разные статьи.',fields:[['materials','Материалы, себестоимость, комиссии','₽',1000],['varPay','Переменная оплата труда и взносы','₽',1000],['fixedPay','Оклады, постоянный ФОТ и взносы','₽',1000],['ads','Расходы на платную рекламу','₽',1000],['rent','Аренда','₽',1000],['fixedOther','Прочие постоянные расходы','₽',1000],['contentCosts','Расходы на органический контент','₽',1000],['taxes','Налоги за период','₽',1000],['otherE','Прочие расходы (в т.ч. проценты)','₽',1000]]},
+ {name:'Расходы по статьям',optional:true,note:'Заполните только известные статьи. В «Остальные расходы» внесите подтверждённую сумму, ещё не включённую в другие статьи.',fields:expenseKeys.map(key=>[key,expenseNames[key],'₽',1000])},
  {name:'Источники заявок и этапы продажи',optional:true,fields:[['paid','Платные входящие заявки','шт.',1],['other','Заявки из прочих источников','шт.',1],['booked','Согласованные заказы / записи','шт.',1],['carry','Первичные продажи из заявок прошлых месяцев','шт.',1],['reach','Охват платной рекламы (уникальные)','чел.',1],['imp','Платные показы рекламы','шт.',1],['clicks','Переходы по этой рекламе','шт.',1]],note:'Заявки — уникальные обращения новых клиентов. Для разбивки конверсии нужны оба этапа: обработанные и записанные. Если заявки из соцсетей указаны отдельно ниже, не включайте их в прочие. Показы и переходы вводите только для одной сопоставимой рекламной воронки.'},
  {name:'Органический трафик из соцсетей',optional:true,fields:[['orgLeads','Заявки новых клиентов из органического контента','шт.',1],['orgReach','Органический охват (уникальные люди)','чел.',1],['orgVisits','Из охвата перешли в профиль или по ссылке','чел.',1],['orgVia','Из этих переходов получено заявок','шт.',1]],note:'Без платной рекламы. Достаточно заявок; охват добавьте, если хотите оценивать его вклад. Переходы и заявки из них — необязательная детализация. Оставшиеся органические заявки (например, из личных сообщений) учитываются отдельно. Используйте данные одной площадки или охват без дублей. Если канал не выделен, оставьте поля пустыми и включите его заявки в прочие.'},
  {name:'Возвращаемость клиентов',optional:true,fields:[['eligible','Клиенты базы на начало месяца','чел.',1],['returning','Из них совершили повторную покупку','чел.',1],['repFromBase','Количество повторных продаж этим клиентам','шт.',1]],note:'Включайте только клиентов, уже бывших в базе на начало периода. Повторные продажи новым клиентам этого месяца остаются в отдельном остатке.'},
  {name:'Загрузка команды',optional:true,fields:[['cap','Доступные часы оказания услуг за месяц','ч',1],['hNew','Среднее время первичного заказа','ч',.1],['hRep','Среднее время повторного заказа','ч',.1]],note:'Используйте суммарные часы сотрудников, непосредственно оказывающих услуги. Не рабочее время собственника и не часы администратора.'}
 ];
 function expenseConflictText(f){
- return f.expenseConflict?`Статьи расходов: ${money(f.detailedExpenses)}. Общий итог: ${money(f.expenses)}. Превышение: ${money(f.expenseConflict)}. Итог сохранён. Проверьте разбивку; прогноз прибыли пока недоступен.`:'';
+ return f.expenseConflict?`Статьи выше общего итога на ${money(f.expenseConflict)}. Прогноз прибыли приостановлен.`:'';
 }
-function factExpenseRates(panel,d){
+function factExpenseRates(panel,d,lastExpense){
  const f=fact(d);
  const alert=panel.querySelector('[data-expense-conflict]');
- if(alert)alert.textContent=expenseConflictText(f);
+ if(alert){
+   alert.textContent=!known(d.expenseTotal)?'':f.expenseConflict?
+     `Превышение: ${money(f.expenseConflict)}. Статьи: ${money(f.detailedExpenses)} · итог: ${money(f.expenses)}.`:
+     `Осталось распределить: ${money(Math.max(0,f.x.costRest))}`;
+   const resolution=panel.querySelector('[data-expense-resolution]');
+   resolution.hidden=!f.expenseConflict;
+   if(f.expenseConflict){
+     const edit=resolution.querySelector('[data-edit-expense]');
+     const exclude=resolution.querySelector('[data-exclude-expense]');
+     edit.hidden=!lastExpense;
+     exclude.hidden=!lastExpense;
+     if(lastExpense){
+       edit.textContent='Исправить: '+expenseNames[lastExpense];
+       exclude.textContent='Убрать из разбивки: '+expenseNames[lastExpense];
+     }
+   }
+ }
  for(const el of panel.querySelectorAll('[data-fact-expense-rate]')){
    const amount=d[el.dataset.factExpenseRate];
    el.disabled=!f.knownRevenue||f.revenue<=0;
    if(el!==document.activeElement)el.value=!el.disabled&&known(amount)?expenseInputValue(amount/f.revenue*100):'';
  }
 }
-function expenseInputValue(value){return Number(value.toFixed(8));}
+const decimalInputFormat=new Intl.NumberFormat('en-US',{useGrouping:false,maximumFractionDigits:2});
+function expenseInputValue(value){return Number(decimalInputFormat.format(value));}
 function renderFacts(id,d,which){$(id).innerHTML=groupsForm.map((g,i)=>{const inner=`<p class="micro">${g.note||''}</p>${g.fields.some(([key])=>key==='varPay')?
- '<p class="expense-conflict" data-expense-conflict role="status"></p>':''}<div class="fields">${g.fields.map(([k,label,unit,step])=>`<div class="field"><label for="${which}-${k}">${label}</label><div class="inputline"><input type="number" min="0" step="${countKeys.has(k)?1:'any'}" inputmode="${countKeys.has(k)?'numeric':'decimal'}" id="${which}-${k}" data-key="${k}" value="${d[k]??''}"><span class="unit">${unit}</span></div>
- ${variableCosts[k]?`<label class="micro" for="${which}-${k}-percent">Доля выручки, %</label><input id="${which}-${k}-percent" type="number" min="0" step="any" inputmode="decimal" data-fact-expense-rate="${k}">`:''}</div>`).join('')}</div>`;return `<div class="panel"><details style="border:0;margin:0;padding:0" ${(!g.optional&&(i<2||window.innerWidth>850))?'open':''}><summary>${g.name}${g.optional?' · дополнительно':''}</summary>${inner}</details></div>`}).join('');
+ `<p class="expense-balance" data-expense-conflict role="status"></p>
+ <div class="expense-resolution" data-expense-resolution hidden>
+ <p>Исправьте сумму или очистите неподтверждённую статью. Если верна сумма статей, подтвердите новый итог.</p>
+ <div class="flex">
+ <button class="btn" type="button" data-edit-expense hidden></button>
+ <button class="btn" type="button" data-exclude-expense hidden></button>
+ <button class="btn" type="button" data-accept-expenses>Изменить общий итог</button>
+ </div></div>`:''}<div class="fields">${g.fields.map(([k,label,unit,step])=>`<div class="field"><label for="${which}-${k}">${label}</label><div class="inputline"><input type="number" min="0" step="${countKeys.has(k)?1:'any'}" inputmode="${countKeys.has(k)?'numeric':'decimal'}" id="${which}-${k}" data-key="${k}" value="${known(d[k])?expenseInputValue(d[k]):''}"><span class="unit">${unit}</span></div>
+ ${variableCosts[k]?`<label class="micro" for="${which}-${k}-percent">Доля выручки, %</label><input id="${which}-${k}-percent" type="number" min="0" step="any" inputmode="decimal" data-fact-expense-rate="${k}">`:''}</div>`).join('')}</div>`;return `<div class="panel"><details style="border:0;margin:0;padding:0" ${(!g.optional&&(i<2||window.innerWidth>850))||(which==='a'&&g.name==='Расходы по статьям')?'open':''}><summary>${g.name}${g.optional?' · дополнительно':''}</summary>${inner}</details></div>`}).join('');
  const panel=$(id);
+ let lastExpense;
  const changed=()=>{
+
    if(d===base)sc=null;
-   factExpenseRates(panel,d);
+   factExpenseRates(panel,d,lastExpense);
    if(which==='a')updateBase();
    else {clearTimeout(factorTimer);factorTimer=setTimeout(updateFactor,140);}
    queueSave();
@@ -125,9 +157,11 @@ function renderFacts(id,d,which){$(id).innerHTML=groupsForm.map((g,i)=>{const in
    el.oninput=()=>{
      const value=el.valueAsNumber;
      d[k]=known(value)?Math.min(1e14,countKeys.has(k)?Math.round(value):value):null;
+     if(expenseKeys.includes(k))lastExpense=k;
+     else if(k==='expenseTotal')lastExpense=undefined;
      changed();
    };
-   el.onchange=()=>{el.value=d[k]??'';};
+   el.onchange=()=>{el.value=known(d[k])?expenseInputValue(d[k]):'';};
  }
  for(const el of panel.querySelectorAll('[data-fact-expense-rate]')){
    const k=el.dataset.factExpenseRate;
@@ -136,11 +170,32 @@ function renderFacts(id,d,which){$(id).innerHTML=groupsForm.map((g,i)=>{const in
      if(!f.knownRevenue||f.revenue<=0||(!known(el.valueAsNumber)&&el.value!==''))return;
      d[k]=el.value===''?null:Math.min(1e14,Math.round(el.valueAsNumber*f.revenue)/100);
      $(which+'-'+k).value=d[k]??'';
+     lastExpense=k;
      changed();
    };
    el.onchange=()=>{const revenue=fact(d).revenue;el.value=known(d[k])&&revenue>0?expenseInputValue(d[k]/revenue*100):'';};
  }
- factExpenseRates(panel,d);
+ const resolution=panel.querySelector('[data-expense-resolution]');
+ resolution.querySelector('[data-edit-expense]').onclick=()=>{if(lastExpense)$(which+'-'+lastExpense).focus();};
+ resolution.querySelector('[data-exclude-expense]').onclick=()=>{
+   if(!lastExpense||!confirm(`Убрать «${expenseNames[lastExpense]}» из разбивки? Общий итог не изменится.`))return;
+   const field=$(which+'-'+lastExpense);
+   d[lastExpense]=null;
+   field.value='';
+   lastExpense=undefined;
+   changed();
+   field.focus();
+ };
+ resolution.querySelector('[data-accept-expenses]').onclick=()=>{
+   const f=fact(d);
+   const total=expenseInputValue(f.detailedExpenses);
+   if(!f.expenseConflict||!confirm(`Изменить общие расходы с ${money(f.expenses)} на ${money(total)}?`))return;
+   d.expenseTotal=total;
+   $(which+'-expenseTotal').value=total;
+   lastExpense=undefined;
+   changed();
+ };
+ factExpenseRates(panel,d,lastExpense);
 }
 
 function leadFacts(d) {
@@ -170,7 +225,7 @@ function fact(d){
  const expenses=known(d.expenseTotal)?d.expenseTotal:detailedExpenses;
  const useRevenueDetail=detailedRevenue<=revenue+EPS;
  // Compare at currency precision; keep exact entered amounts and the authoritative total.
- const expenseConflict=known(d.expenseTotal)?Math.max(0,(Math.round(detailedExpenses*100)-Math.round(expenses*100))/100):0;
+ const expenseConflict=known(d.expenseTotal)?Math.max(0,(Math.round(expenseInputValue(detailedExpenses)*100)-Math.round(expenseInputValue(expenses)*100))/100):0;
  const useExpenseDetail=!expenseConflict;
  if(!useRevenueDetail)notes.push('Разбивка выручки превышает итог. В расчёте используется только общая выручка.');
  if(expenseConflict)notes.push(expenseConflictText({expenseConflict,detailedExpenses,expenses}));
@@ -252,15 +307,12 @@ function expenseDetails(d,x,q){
  }
  const value=k=>actualMoney(known(values[k])?values[k]:null);
  const payroll=known(values.varPay)&&known(values.fixedPay)?values.varPay+values.fixedPay:null;
- const labels={materials:'Материалы, себестоимость и комиссии',varPay:'Переменный ФОТ',
-   fixedPay:'Постоянный ФОТ',taxes:'Налоги',ads:'Реклама',rent:'Аренда',
-   fixedOther:'Прочие постоянные расходы',contentCosts:'Расходы на контент',otherE:'Прочие расходы'};
  const rest=projected?x.costRest:q.knownExpenses?q.x.costRest:null;
- return expenseKeys.map(k=>item(labels[k],value(k))).join('')+
+ return expenseKeys.map(k=>item(expenseNames[k],value(k))).join('')+
    (projected&&x.extra?item('Дополнительные ежемесячные расходы',money(x.extra)):'')+
    (!projected&&q.expenseConflict?
      item('Превышение суммы статей над итогом',money(q.expenseConflict)):
-     item('Нераспределённые расходы',actualMoney(rest)))+
+     item('Осталось распределить',actualMoney(rest)))+
    item('Все расходы за месяц',actualMoney(projected||q.knownExpenses?q.expenses:null))+
    (projected&&x.oneOff?item('Разовые расходы первого месяца отдельно',money(x.oneOff)):'')+
    item('Общий ФОТ',actualMoney(payroll))+
@@ -285,7 +337,7 @@ function updateBase(){
  const f=fact(base), q=calc(f.x,false), lead=f.lead;
  const profit=f.financial?f.profit:null;
  $('baseExpenseConflict').textContent=expenseConflictText(f);
- setWarn('baseWarn',f.errors,f.notes);
+ setWarn('baseWarn',f.errors,f.notes.filter(note=>note!==expenseConflictText(f)));
  $('baseKPIs').innerHTML=kpis([
    ['Чистая прибыль',actualMoney(profit),profit===null?'':cls(profit),1],
    ['Доля прибыли в выручке',f.financial&&f.revenue>0?pct(f.profit/f.revenue):'—'],
@@ -327,7 +379,7 @@ function updateBase(){
  renderBackupHint();
  showMobile('Прибыль за месяц',actualMoney(profit));
 }
-let controlDefs={org:['Органические заявки','шт.',1],orgReach:['Органический охват','чел.',500],orgCR:['Конверсия охвата в заявку','%',.01],orgVisitRate:['Конверсия охвата в переход','%',.1],orgLeadCR:['Конверсия перехода в заявку','%',.1],orgDirectRate:['Прямые заявки от охвата','%',.01],newN:['Первичные продажи','шт.',1],repN:['Повторные продажи','шт.',1],eligible:['Клиенты базы на начало месяца','чел.',1],returnRate:['Доля вернувшихся клиентов','%',.1],repFreq:['Продаж на вернувшегося клиента','шт.',.1],repOther:['Прочие повторные продажи','шт.',1],reach:['Охват платной рекламы','чел.',1000],frequency:['Показов на человека','шт.',.1],newCheck:['Средний чек первичной продажи','₽',100],repCheck:['Средний чек повторной продажи','₽',100],otherR:['Другая выручка бизнеса','₽',1000],paid:['Платные заявки','шт.',1],other:['Заявки из других источников','шт.',1],carry:['Первичные продажи из прошлых заявок','шт.',1],overall:['Сквозная конверсия в продажу','%',.1],handle:['Доля обработанных заявок','%',.1],book:['Конверсия в запись / заказ','%',.1],attend:['Доля состоявшихся записей / заказов','%',.1],ads:['Платная реклама и продвижение','₽',1000],contentCosts:['Расходы на органический контент','₽',1000],cpl:['Стоимость платной заявки','₽',10],imp:['Показы рекламы','шт.',1000],ctr:['Конверсия показов в переходы (CTR)','%',.1],leadCR:['Конверсия переходов в заявки','%',.1],matRate:['Материалы и комиссии от выручки','%',.1],wageRate:['Переменные выплаты от выручки','%',.1],taxRate:['Эффективная налоговая нагрузка','%',.1],fixedPay:['Постоянный ФОТ','₽',1000],rent:['Аренда','₽',1000],fixedOther:['Прочие постоянные расходы','₽',1000],otherE:['Прочие расходы','₽',1000],extra:['Дополнительные ежемесячные расходы','₽',1000],oneOff:['Разовые затраты на изменения','₽',1000],cap:['Доступные часы команды','ч',1],hNew:['Часов на первичный заказ','ч',.1],hRep:['Часов на повторный заказ','ч',.1]};
+let controlDefs={org:['Органические заявки','шт.',1],orgReach:['Органический охват','чел.',500],orgCR:['Конверсия охвата в заявку','%',.01],orgVisitRate:['Конверсия охвата в переход','%',.1],orgLeadCR:['Конверсия перехода в заявку','%',.1],orgDirectRate:['Прямые заявки от охвата','%',.01],newN:['Первичные продажи','шт.',1],repN:['Повторные продажи','шт.',1],eligible:['Клиенты базы на начало месяца','чел.',1],returnRate:['Доля вернувшихся клиентов','%',.1],repFreq:['Продаж на вернувшегося клиента','шт.',.1],repOther:['Прочие повторные продажи','шт.',1],reach:['Охват платной рекламы','чел.',1000],frequency:['Показов на человека','шт.',.1],newCheck:['Средний чек первичной продажи','₽',100],repCheck:['Средний чек повторной продажи','₽',100],otherR:['Другая выручка бизнеса','₽',1000],paid:['Платные заявки','шт.',1],other:['Заявки из других источников','шт.',1],carry:['Первичные продажи из прошлых заявок','шт.',1],overall:['Сквозная конверсия в продажу','%',.1],handle:['Доля обработанных заявок','%',.1],book:['Конверсия в запись / заказ','%',.1],attend:['Доля состоявшихся записей / заказов','%',.1],ads:[expenseNames.ads,'₽',1000],contentCosts:['Расходы на органический контент','₽',1000],cpl:['Стоимость платной заявки','₽',10],imp:['Показы рекламы','шт.',1000],ctr:['Конверсия показов в переходы (CTR)','%',.1],leadCR:['Конверсия переходов в заявки','%',.1],matRate:[expenseNames.materials,'%',.1],wageRate:[expenseNames.varPay,'%',.1],taxRate:[expenseNames.taxes,'%',.1],fixedPay:[expenseNames.fixedPay,'₽',1000],rent:[expenseNames.rent,'₽',1000],fixedOther:['Прочие постоянные расходы','₽',1000],otherE:[expenseNames.otherE,'₽',1000],extra:['Дополнительные ежемесячные расходы','₽',1000],oneOff:['Разовые затраты на изменения','₽',1000],cap:['Доступные часы команды','ч',1],hNew:['Часов на первичный заказ','ч',.1],hRep:['Часов на повторный заказ','ч',.1]};
 function sliderUpper(k,value,previous=0) {
  if(rateKeys.has(k))return 100;
  const [,,step]=controlDefs[k];
@@ -347,7 +399,7 @@ function sliderRow(k){
  return `<div class="slider">
    <div class="sliderhead"><label for="num-${k}">${label}</label>
      <div class="flex"><input type="number" ${editor} id="num-${k}" data-k="${k}" data-type="num"
-       min="${min}" ${bounded?'max="100"':''} value="${value}"><span class="unit">${unit}</span></div>
+       min="${min}" ${bounded?'max="100"':''} value="${expenseInputValue(value)}"><span class="unit">${unit}</span></div>
    </div>
    <input aria-label="${label}" type="range" id="range-${k}" data-k="${k}" data-type="range"
      min="${min}" max="${max}" step="${integer?'1':'any'}" value="${value}">
@@ -389,10 +441,10 @@ function connectScenarioControls(){
      else sc[k]=value/mult;
      if(Number(range.max)<value)setSliderUpper(k,Math.min(upper,sliderUpper(k,value)));
      if(el===input)range.value=value;
-     else input.value=value;
+     else input.value=expenseInputValue(value);
      refreshScenarioResults();
    });
-   input.addEventListener('change',()=>{input.value=sc[k]*mult;});
+   input.addEventListener('change',()=>{input.value=expenseInputValue(sc[k]*mult);});
  });
  for(const el of panel.querySelectorAll('[data-expense-rub]')){
    el.oninput=()=>{
@@ -417,14 +469,19 @@ function baselineCheckFields(f,x){
  return `<details><summary>Уточнить исходные чеки (необязательно)</summary>
  <p class="micro">Распределяет уже учтённую выручку, не увеличивая её. Бегунки ниже меняют чеки в прогнозе.</p>
  <div class="fields">
- <label>Первичный чек, ₽ <input id="baselineNewCheck" type="number" min="0" step="any" value="${x.baseNewCheck}" ${f.newPriced?'disabled':''}></label>
- <label>Повторный чек, ₽ <input id="baselineRepCheck" type="number" min="0" step="any" value="${x.baseRepCheck}" ${f.repPriced?'disabled':''}></label>
+ <label>Первичный чек, ₽ <input id="baselineNewCheck" type="number" min="0" step="any" value="${expenseInputValue(x.baseNewCheck)}" ${f.newPriced?'disabled':''}></label>
+ <label>Повторный чек, ₽ <input id="baselineRepCheck" type="number" min="0" step="any" value="${expenseInputValue(x.baseRepCheck)}" ${f.repPriced?'disabled':''}></label>
  </div><button type="button" class="btn" id="applyBaselineChecks">Уточнить исходные чеки</button>
  <p id="baselineChecksStatus" role="status"></p></details>`;
 }
-function renderScenario(){if(!initScenario()){ $('scenarioTree').innerHTML='';empty('scenarioFields');empty('scenarioKPIs');$('scenarioDetails').innerHTML='';$('levers').innerHTML='';showMobile('Прогноз прибыли','—');return}let html='';if(sc.mode!=='volume'&&sc.totalLeadsOnly){html+=scenarioGroup('Привлечение клиентов',['other','ads'],true);html+=scenarioGroup('Обработка и продажи',sc.mode==='detail'?['handle',...(sc.bookingDetail?['book']:[]),'attend','carry']:['overall','carry'],true)}else if(sc.mode!=='volume'){let select=`<div class="field"><label for="adMode">Как моделировать платные заявки</label><select id="adMode"><option value="direct">Задать количество заявок</option><option value="budget">Рекламный бюджет / цена заявки</option>${sc.traffic?'<option value="traffic">Показы × CTR × конверсия в заявку</option>':''}${sc.reachOK?'<option value="reach">Охват × частота × CTR × конверсия</option>':''}</select></div><p class="micro">В режиме количества заявок или показов рекламный бюджет изменяйте отдельно. В режиме стоимости заявки объём рассчитывается из бюджета.</p>`;html+=scenarioGroup('Привлечение клиентов',sc.adMode==='direct'?['ads','paid','other']:sc.adMode==='budget'?['ads','cpl','other']:sc.adMode==='reach'?['ads','reach','frequency','ctr','leadCR','other']:['ads','imp','ctr','leadCR','other'],true,select);if(sc.orgKnown)html+=scenarioGroup('Органический трафик из соцсетей',sc.orgMode==='traffic'?['orgReach','orgVisitRate','orgLeadCR','orgDirectRate']:sc.orgMode==='reach'?['orgReach','orgCR']:['org'],false,'<p class="micro">Модель отдельно учитывает охваты и заявки без платной рекламы. Расходы на производство контента задаются отдельно в разделе «Расходы». Связь между охватом и заявками — предположение при сохранении конверсии.</p>');html+=scenarioGroup('Воронка и продажи',sc.mode==='detail'?['handle',...(sc.bookingDetail?['book']:[]),'attend','carry']:['overall','carry'],true)}else html+=scenarioGroup('Продажи и продвижение',['newN','ads'],true,'<p class="micro">Нет согласованных данных воронки. Первичные продажи задаются напрямую. Добавьте заявки в исходных показателях, чтобы моделировать конверсии.</p>');html+=scenarioGroup('Повторные продажи и средний чек',[...(sc.repMode==='base'?['eligible','returnRate','repFreq','repOther']:['repN']),'newCheck','repCheck','otherR'],true,baselineCheckFields(fact(base),sc)+(sc.repDetail?`<div class="field"><label for="repMode">Как моделировать повторные продажи</label><select id="repMode"><option value="direct">Задать количество продаж</option><option value="base">Размер базы × возвращаемость × частота</option></select></div>`:''));html+=scenarioGroup('Расходы',['matRate','wageRate','fixedPay','rent','fixedOther','contentCosts','taxRate','otherE'],false,'<p class="micro">Здесь меняется прогноз, а не разбивка факта. Пока часть исходных расходов не распределена, повышение ставки добавляет расходы поверх остатка. Чтобы выделить уже учтённый ФОТ, уточните исходные статьи. При нулевой выручке из суммы нельзя вывести ставку: сумма остаётся отдельным расходом до ввода процента.</p>'+expenseBasisLink());html+=scenarioGroup('Производительность команды',sc.capOn?['cap','hNew','hRep']:[],true,`<label class="check"><input type="checkbox" id="capOn" ${sc.capOn?'checked':''}><span>Учитывать предел загрузки команды</span></label><p class="micro">Если спрос превышает ресурс, новые и повторные заказы сокращаются пропорционально требуемым часам. Приоритеты распределения пока не моделируются.</p>`);html+=scenarioGroup('Стоимость изменений / автоматизации',['extra','oneOff'],true,'<p class="micro">Учитывайте дополнительные подписки, внедрение, сопровождение и другие затраты. Разовые расходы уменьшают результат первого месяца, но не постоянную прибыль.</p>');$('scenarioFields').innerHTML=html;if($('adMode')){$('adMode').value=sc.adMode;$('adMode').onchange=e=>{let old=calc(sc);sc.paid=old.paid;sc.adMode=e.target.value;if(sc.adMode==='budget'&&old.paid>0&&sc.ads>0)sc.cpl=sc.ads/old.paid;renderScenario()}}if($('repMode')){$('repMode').value=sc.repMode;$('repMode').onchange=e=>{let old=calc(sc,false);sc.repN=old.repDemand;if(e.target.value==='base'){let known=sc.eligible*sc.returnRate*sc.repFreq;if(known>old.repDemand&&known>0)sc.repFreq*=old.repDemand/known;sc.repOther=Math.max(0,old.repDemand-sc.eligible*sc.returnRate*sc.repFreq)}sc.repMode=e.target.value;renderScenario()}}$('capOn').onchange=e=>{sc.capOn=e.target.checked;if(sc.capOn&&sc.cap<=0){sc.cap=Math.max(1,Math.ceil(calc(sc,false).hours));}renderScenario()};connectScenarioControls();
+function renderScenario(){if(!initScenario()){ $('scenarioTree').innerHTML='';empty('scenarioFields');empty('scenarioKPIs');$('scenarioDetails').innerHTML='';$('levers').innerHTML='';showMobile('Прогноз прибыли','—');return}let html='';if(sc.mode!=='volume'&&sc.totalLeadsOnly){html+=scenarioGroup('Привлечение клиентов',['other','ads'],true);html+=scenarioGroup('Обработка и продажи',sc.mode==='detail'?['handle',...(sc.bookingDetail?['book']:[]),'attend','carry']:['overall','carry'],true)}else if(sc.mode!=='volume'){let select=`<div class="field"><label for="adMode">Как моделировать платные заявки</label><select id="adMode"><option value="direct">Задать количество заявок</option><option value="budget">Рекламный бюджет / цена заявки</option>${sc.traffic?'<option value="traffic">Показы × CTR × конверсия в заявку</option>':''}${sc.reachOK?'<option value="reach">Охват × частота × CTR × конверсия</option>':''}</select></div><p class="micro">В режиме количества заявок или показов рекламный бюджет изменяйте отдельно. В режиме стоимости заявки объём рассчитывается из бюджета.</p>`;html+=scenarioGroup('Привлечение клиентов',sc.adMode==='direct'?['ads','paid','other']:sc.adMode==='budget'?['ads','cpl','other']:sc.adMode==='reach'?['ads','reach','frequency','ctr','leadCR','other']:['ads','imp','ctr','leadCR','other'],true,select);if(sc.orgKnown)html+=scenarioGroup('Органический трафик из соцсетей',sc.orgMode==='traffic'?['orgReach','orgVisitRate','orgLeadCR','orgDirectRate']:sc.orgMode==='reach'?['orgReach','orgCR']:['org'],false,'<p class="micro">Модель отдельно учитывает охваты и заявки без платной рекламы. Расходы на производство контента задаются отдельно в разделе «Расходы». Связь между охватом и заявками — предположение при сохранении конверсии.</p>');html+=scenarioGroup('Воронка и продажи',sc.mode==='detail'?['handle',...(sc.bookingDetail?['book']:[]),'attend','carry']:['overall','carry'],true)}else html+=scenarioGroup('Продажи и продвижение',['newN','ads'],true,'<p class="micro">Нет согласованных данных воронки. Первичные продажи задаются напрямую. Добавьте заявки в исходных показателях, чтобы моделировать конверсии.</p>');html+=scenarioGroup('Повторные продажи и средний чек',[...(sc.repMode==='base'?['eligible','returnRate','repFreq','repOther']:['repN']),'newCheck','repCheck','otherR'],true,baselineCheckFields(fact(base),sc)+(sc.repDetail?`<div class="field"><label for="repMode">Как моделировать повторные продажи</label><select id="repMode"><option value="direct">Задать количество продаж</option><option value="base">Размер базы × возвращаемость × частота</option></select></div>`:''));html+=scenarioGroup('Расходы',['matRate','wageRate','fixedPay','rent','fixedOther','contentCosts','taxRate','otherE'],false,'<p class="micro">Поля ниже меняют прогноз. Чтобы уточнить уже учтённые суммы, откройте фактические расходы.</p>'+expenseBasisLink());html+=scenarioGroup('Производительность команды',sc.capOn?['cap','hNew','hRep']:[],true,`<label class="check"><input type="checkbox" id="capOn" ${sc.capOn?'checked':''}><span>Учитывать предел загрузки команды</span></label><p class="micro">Если спрос превышает ресурс, новые и повторные заказы сокращаются пропорционально требуемым часам. Приоритеты распределения пока не моделируются.</p>`);html+=scenarioGroup('Стоимость изменений / автоматизации',['extra','oneOff'],true,'<p class="micro">Учитывайте дополнительные подписки, внедрение, сопровождение и другие затраты. Разовые расходы уменьшают результат первого месяца, но не постоянную прибыль.</p>');$('scenarioFields').innerHTML=html;if($('adMode')){$('adMode').value=sc.adMode;$('adMode').onchange=e=>{let old=calc(sc);sc.paid=old.paid;sc.adMode=e.target.value;if(sc.adMode==='budget'&&old.paid>0&&sc.ads>0)sc.cpl=sc.ads/old.paid;renderScenario()}}if($('repMode')){$('repMode').value=sc.repMode;$('repMode').onchange=e=>{let old=calc(sc,false);sc.repN=old.repDemand;if(e.target.value==='base'){let known=sc.eligible*sc.returnRate*sc.repFreq;if(known>old.repDemand&&known>0)sc.repFreq*=old.repDemand/known;sc.repOther=Math.max(0,old.repDemand-sc.eligible*sc.returnRate*sc.repFreq)}sc.repMode=e.target.value;renderScenario()}}$('capOn').onchange=e=>{sc.capOn=e.target.checked;if(sc.capOn&&sc.cap<=0){sc.cap=Math.max(1,Math.ceil(calc(sc,false).hours));}renderScenario()};connectScenarioControls();
  if($('applyBaselineChecks'))$('applyBaselineChecks').onclick=()=>{
-   const revised=reconcileChecks(fact(base),$('baselineNewCheck').valueAsNumber,$('baselineRepCheck').valueAsNumber);
+   const readCheck=(id,original)=>{
+     const entered=$(id).valueAsNumber;
+     return entered===expenseInputValue(original)?original:entered;
+   };
+   const revised=reconcileChecks(fact(base),readCheck('baselineNewCheck',sc.baseNewCheck),
+     readCheck('baselineRepCheck',sc.baseRepCheck));
    if(!revised){$('baselineChecksStatus').textContent='Чеки не согласуются с общей выручкой. Проверьте значения: исходная выручка не изменена.';return;}
    Object.assign(sc,revised);
    renderScenario();
@@ -433,7 +490,7 @@ function renderScenario(){if(!initScenario()){ $('scenarioTree').innerHTML='';em
    queueSave();
  };
  updateScenario()}
-function testLevers(x,q){let cases=[];const add=(label,fn)=>{let y=clone(x);fn(y);let v=calc(y).profit-q.profit;if(Number.isFinite(v))cases.push({label,v})};if(x.mode==='detail'){add('Обработка заявок +5 п. п.',y=>y.handle=Math.min(1,y.handle+.05));if(x.bookingDetail)add('Конверсия в запись +5 п. п.',y=>y.book=Math.min(1,y.book+.05));add(x.bookingDetail?'Доля состоявшихся записей +5 п. п.':'Конверсия обработанных заявок в продажу +5 п. п.',y=>y.attend=Math.min(1,y.attend+.05));}if(x.mode==='overall')add('Сквозная конверсия +5 п. п.',y=>y.overall=Math.min(1,y.overall+.05));if(x.mode==='volume')add('Первичные продажи +10%',y=>y.newN*=1.1);else{if(!x.totalLeadsOnly)add('Платные заявки +10% при прежнем бюджете',y=>{if(y.adMode==='direct')y.paid*=1.1;else if(y.adMode==='budget')y.cpl/=1.1;else if(y.adMode==='reach')y.reach*=1.1;else y.imp*=1.1});add(x.totalLeadsOnly?'Входящие заявки +10%':'Другие заявки +10%',y=>y.other*=1.1);if(x.orgKnown)add(x.orgMode==='direct'?'Органические заявки +10%':'Органический охват +10%',y=>{if(y.orgMode==='direct')y.org*=1.1;else y.orgReach*=1.1})}add('Средний чек обоих типов +10%',y=>{y.newCheck*=1.1;y.repCheck*=1.1});if(x.repMode==='base'){add('Возвращаемость базы +5 п. п.',y=>y.returnRate=Math.min(1,y.returnRate+.05));add('Частота повторных покупок +10%',y=>y.repFreq*=1.1);}else add('Повторные продажи +10%',y=>y.repN*=1.1);add('Материалы и комиссии −2 п. п.',y=>y.matRate=Math.max(0,y.matRate-.02));add('Прочие постоянные расходы −10%',y=>y.fixedOther*=.9);if(x.capOn)add('Ресурс команды +10% без изменения затрат',y=>y.cap*=1.1);return cases.sort((a,b)=>b.v-a.v)}
+function testLevers(x,q){let cases=[];const add=(label,fn)=>{let y=clone(x);fn(y);let v=calc(y).profit-q.profit;if(Number.isFinite(v))cases.push({label,v})};if(x.mode==='detail'){add('Обработка заявок +5 п. п.',y=>y.handle=Math.min(1,y.handle+.05));if(x.bookingDetail)add('Конверсия в запись +5 п. п.',y=>y.book=Math.min(1,y.book+.05));add(x.bookingDetail?'Доля состоявшихся записей +5 п. п.':'Конверсия обработанных заявок в продажу +5 п. п.',y=>y.attend=Math.min(1,y.attend+.05));}if(x.mode==='overall')add('Сквозная конверсия +5 п. п.',y=>y.overall=Math.min(1,y.overall+.05));if(x.mode==='volume')add('Первичные продажи +10%',y=>y.newN*=1.1);else{if(!x.totalLeadsOnly)add('Платные заявки +10% при прежнем бюджете',y=>{if(y.adMode==='direct')y.paid*=1.1;else if(y.adMode==='budget')y.cpl/=1.1;else if(y.adMode==='reach')y.reach*=1.1;else y.imp*=1.1});add(x.totalLeadsOnly?'Входящие заявки +10%':'Другие заявки +10%',y=>y.other*=1.1);if(x.orgKnown)add(x.orgMode==='direct'?'Органические заявки +10%':'Органический охват +10%',y=>{if(y.orgMode==='direct')y.org*=1.1;else y.orgReach*=1.1})}add('Средний чек обоих типов +10%',y=>{y.newCheck*=1.1;y.repCheck*=1.1});if(x.repMode==='base'){add('Возвращаемость базы +5 п. п.',y=>y.returnRate=Math.min(1,y.returnRate+.05));add('Частота повторных покупок +10%',y=>y.repFreq*=1.1);}else add('Повторные продажи +10%',y=>y.repN*=1.1);add(expenseNames.materials+' −2 п. п.',y=>y.matRate=Math.max(0,y.matRate-.02));add('Прочие постоянные расходы −10%',y=>y.fixedOther*=.9);if(x.capOn)add('Ресурс команды +10% без изменения затрат',y=>y.cap*=1.1);return cases.sort((a,b)=>b.v-a.v)}
 function updateScenario(){if(!sc)return;syncScenarioExpenseRates();const f=fact(base),q=calc(sc),diff=q.profit-f.profit;let notes=[];const revenueKnown=f.knownRevenue||sc.newCheck>0||sc.repCheck>0||sc.otherR>0;
  const expenseBlocked=!!f.expenseConflict||sc.costRest<-.005;
  const expensesKnown=f.knownExpenses&&!expenseBlocked;
@@ -444,10 +501,11 @@ function updateScenario(){if(!sc)return;syncScenarioExpenseRates();const f=fact(
  if(!f.useRevenueDetail)notes.push('Разбивка больше общей выручки. Используется общий итог; проверьте исходные суммы.');
  if(f.estimatedCheck>0)notes.push('Недостающие исходные чеки оценены из общей выручки. Их можно уточнить отдельно от прогноза.');
  const comparableProfit=f.financial&&costMixKnown&&!!sc.modelVersion&&!expenseBlocked;
- if(expenseBlocked)notes.push(expenseConflictText(f)||'В сохранённом сценарии статьи превышали общий итог расходов. Уточните исходный месяц и сбросьте сценарий.');
- else if(!profitKnown)notes.push('Для прогноза прибыли укажите выручку и расходы в показателях месяца.');
+ if(!expenseBlocked&&!profitKnown)notes.push('Для прогноза прибыли укажите выручку и расходы в показателях месяца.');
  else if(!costMixKnown)notes.push('Неизвестно, какая часть расходов растёт вместе с продажами. Прогноз считает неразбитые расходы постоянными; изменение прибыли не показано.');
- showMobile(costMixKnown?'Прогноз прибыли / мес.':'Условная прибыль / мес.',actualMoney(profitKnown?q.profit:null));if(sc.orgMode==='traffic'&&sc.orgVisitRate*sc.orgLeadCR+sc.orgDirectRate>1+EPS)notes.push('Расчётная конверсия органического охвата превышает 100% — скорректируйте значения.');if(sc.adMode==='budget'&&sc.cpl<=0)notes.push('Укажите положительную цену заявки, иначе платные заявки равны нулю.');if(q.ratio<1-EPS)notes.push('Ограничение мощности: часть потенциальных заказов не помещается в доступные часы.');if(sc.capOn&&sc.cap===0)notes.push('Доступные часы равны нулю.');if(sc.matRate+sc.wageRate+sc.taxRate>=1)notes.push('Переменные расходы и налог достигают или превышают выручку.');setWarn('scenarioWarn',expenseBlocked?notes:[],expenseBlocked?[]:notes);$('scenarioKPIs').innerHTML=kpis([[costMixKnown?'Прибыль / мес.':'Условная прибыль / мес.',actualMoney(profitKnown?q.profit:null),profitKnown?cls(q.profit):'',1],['Изменение к факту',comparableProfit?signed(diff):'—',comparableProfit?cls(diff):''],['Выручка',actualMoney(revenueKnown?q.revenue:null)],['Расходы',actualMoney(expensesKnown?q.expenses:null)],['Рентабельность',profitKnown&&q.revenue?pct(q.margin):'—'],['Первый месяц с разовыми затратами',actualMoney(profitKnown?q.first:null),profitKnown?cls(q.first):'']]);let h='<div class="divider"></div>';if(sc.mode!=='volume'){h+=item('Входящие заявки',fmt(q.leads,1));if(sc.orgKnown)h+=item('Органические заявки',fmt(q.organic,1));if(sc.mode==='detail'){h+=item('Обработанные заявки',fmt(q.handled,1))+(sc.bookingDetail?item('Записи / заказы',fmt(q.booked,1)):'')+item('Необработанные заявки',fmt(q.leads-q.handled,1));}}h+=item('Первичные продажи (прогноз)',fmt(q.newN,1))+item('Повторные продажи (прогноз)',fmt(q.repN,1))+(expenseBlocked?expenseBasisLink():
+ showMobile(costMixKnown?'Прогноз прибыли / мес.':'Условная прибыль / мес.',actualMoney(profitKnown?q.profit:null));if(sc.orgMode==='traffic'&&sc.orgVisitRate*sc.orgLeadCR+sc.orgDirectRate>1+EPS)notes.push('Расчётная конверсия органического охвата превышает 100% — скорректируйте значения.');if(sc.adMode==='budget'&&sc.cpl<=0)notes.push('Укажите положительную цену заявки, иначе платные заявки равны нулю.');if(q.ratio<1-EPS)notes.push('Ограничение мощности: часть потенциальных заказов не помещается в доступные часы.');if(sc.capOn&&sc.cap===0)notes.push('Доступные часы равны нулю.');if(sc.matRate+sc.wageRate+sc.taxRate>=1)notes.push('Переменные расходы и налог достигают или превышают выручку.');setWarn('scenarioWarn',[],expenseBlocked?
+ [expenseConflictText(f)||'В сохранённом сценарии расходы не сходятся. Проверьте исходные статьи.']:notes);
+ $('scenarioWarn').classList.toggle('expense-conflict',expenseBlocked);$('scenarioKPIs').innerHTML=kpis([[costMixKnown?'Прибыль / мес.':'Условная прибыль / мес.',actualMoney(profitKnown?q.profit:null),profitKnown?cls(q.profit):'',1],['Изменение к факту',comparableProfit?signed(diff):'—',comparableProfit?cls(diff):''],['Выручка',actualMoney(revenueKnown?q.revenue:null)],['Расходы',actualMoney(expensesKnown?q.expenses:null)],['Рентабельность',profitKnown&&q.revenue?pct(q.margin):'—'],['Первый месяц с разовыми затратами',actualMoney(profitKnown?q.first:null),profitKnown?cls(q.first):'']]);let h='<div class="divider"></div>';if(sc.mode!=='volume'){h+=item('Входящие заявки',fmt(q.leads,1));if(sc.orgKnown)h+=item('Органические заявки',fmt(q.organic,1));if(sc.mode==='detail'){h+=item('Обработанные заявки',fmt(q.handled,1))+(sc.bookingDetail?item('Записи / заказы',fmt(q.booked,1)):'')+item('Необработанные заявки',fmt(q.leads-q.handled,1));}}h+=item('Первичные продажи (прогноз)',fmt(q.newN,1))+item('Повторные продажи (прогноз)',fmt(q.repN,1))+(expenseBlocked?expenseBasisLink():
    '<details><summary>Структура расходов по сценарию</summary>'+expenseDetails(null,sc,q)+'</details>');if(sc.capOn)h+=item('Спрос в часах / доступно',fmt(q.hours,1)+' / '+fmt(sc.cap,1))+item('Заказы сверх мощности',fmt(q.newDemand+q.repDemand-q.newN-q.repN,1));if(sc.oneOff>0&&comparableProfit)h+=item('Простой срок возврата разовых затрат',diff>0?fmt(sc.oneOff/diff,1)+' мес.':'Нет положительного прироста');$('scenarioDetails').innerHTML=h;if(profitKnown)renderTree('scenarioTree',sc,q,true);else $('scenarioTree').innerHTML='';let levers=comparableProfit?testLevers(sc,q):[],max=Math.max(1,...levers.map(z=>Math.abs(z.v)));$('levers').innerHTML=levers.map(z=>`<div class="brow"><div class="label"><span>${z.label}</span><b class="${cls(z.v)}">${signed(z.v)}</b></div><div class="bar"><i class="${z.v<0?'neg':''}" style="width:${100*Math.abs(z.v)/max}%"></i></div></div>`).join('')}
 function attribution(f0,f1){
  const a=clone(f0.x),b=clone(f1.x);
@@ -529,15 +587,15 @@ function attribution(f0,f1){
  // Compare a cost item only when it was measured in both periods. The
  // remainder is reconciled from the actual expenses, not from missing zeros.
  const costGroups=[
-   ['materials','Материалы и комиссии','Материалы',['matRate','matZero']],
-   ['varPay','Переменные выплаты','Перем. ФОТ',['wageRate','wageZero']],
-   ['taxes','Налоги','Налоги',['taxRate','taxZero']],
-   ['ads','Расходы на рекламу','Реклама',['ads']],
+   ['materials',expenseNames.materials,'Материалы',['matRate','matZero']],
+   ['varPay',expenseNames.varPay,'Перем. ФОТ',['wageRate','wageZero']],
+   ['taxes',expenseNames.taxes,'Налоги',['taxRate','taxZero']],
+   ['ads',expenseNames.ads,'Реклама',['ads']],
    ['contentCosts','Расходы на контент','Контент',['contentCosts']],
-   ['fixedPay','Постоянный ФОТ','ФОТ',['fixedPay']],
-   ['rent','Аренда','Аренда',['rent']],
+   ['fixedPay',expenseNames.fixedPay,'ФОТ',['fixedPay']],
+   ['rent',expenseNames.rent,'Аренда',['rent']],
    ['fixedOther','Прочие постоянные расходы','Постоянные',['fixedOther']],
-   ['otherE','Прочие расходы','Прочие',['otherE']]
+   ['otherE',expenseNames.otherE,'Прочие',['otherE']]
  ];
  let commonCosts=0;
  for(const [field,label,short,keys] of costGroups){
@@ -554,7 +612,7 @@ function attribution(f0,f1){
    x.extra=x.oneOff=x.costRest=0;
    x.costRest=f.expenses-calc(x,false).expenses;
  }
- add(commonCosts?'Остальные расходы':'Общие расходы','Расходы',['costRest']);
+ add(commonCosts?'Расходы без разбивки':'Общие расходы','Расходы',['costRest']);
 g=g.filter(z=>z.keys.some(k=>Math.abs(a[k]-b[k])>EPS));let n=g.length,rows=g.map(z=>({...z,v:0})),start=calc(a,false).profit,end=calc(b,false).profit,approx=n>12,paths=0;if(!approx){let N=1<<n,values=new Float64Array(N),pop=new Uint8Array(N);for(let m=0;m<N;m++){let y={...a};for(let i=0;i<n;i++)if(m&(1<<i))for(let k of g[i].keys)y[k]=b[k];values[m]=calc(y,false).profit;if(m)pop[m]=pop[m>>1]+(m&1)}let choose=[1];for(let i=1;i<=n;i++)choose[i]=choose[i-1]*(n-i+1)/i;let weights=Array.from({length:n},(_,k)=>1/(n*(k===0?1:choose[k]*(n-k)/n)));rows.forEach((z,i)=>{let bit=1<<i;for(let m=0;m<N;m++)if(!(m&bit))z.v+=(values[m|bit]-values[m])*weights[pop[m]];});}else{let seed=20261203;const rnd=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};paths=512;function path(order){let y={...a},prev=start;for(let i of order){for(let k of g[i].keys)y[k]=b[k];let next=calc(y,false).profit;rows[i].v+=next-prev;prev=next}}for(let j=0;j<paths/2;j++){let order=Array.from({length:n},(_,i)=>i);for(let i=n-1;i>0;i--){let j=Math.floor(rnd()*(i+1));[order[i],order[j]]=[order[j],order[i]]}path(order);path(order.reverse())}rows.forEach(z=>z.v/=paths);}return {rows,mode,split,pooled,commonCosts,traffic,start,end,approx,paths,organicComparable,organicReach:orgTraffic||orgReach};}
 function drawWaterfall(rows,start,end){let running=start,points=[{label:'База',a:0,b:start,v:start,total:true}];for(const z of rows){let old=running;running+=z.v;points.push({label:z.short,a:old,b:running,v:z.v})}points.push({label:'Итог',a:0,b:end,v:end,total:true});let max=Math.max(0,...points.flatMap(p=>[p.a,p.b])),min=Math.min(0,...points.flatMap(p=>[p.a,p.b]));if(max===min)max=min+1;let W=Math.max(440,points.length*75+50),H=230,top=25,bottom=145,scale=(bottom-top)/(max-min),y=v=>top+(max-v)*scale,dx=(W-50)/points.length,bw=Math.min(36,dx*.55);let svg=`<svg viewBox="0 0 ${W} ${H}" style="min-width:${W}px" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Вклад факторов в изменение прибыли"><line x1="20" x2="${W-12}" y1="${y(0)}" y2="${y(0)}" stroke="#cbd9d5"/>`;points.forEach((p,i)=>{let x=25+dx*(i+.5)-bw/2,t=Math.min(y(p.a),y(p.b)),h=Math.max(1,Math.abs(y(p.a)-y(p.b))),c=p.total?'#31535a':p.v>=0?'#27927d':'#cc796b';if(i&& !p.total){let prev=points[i-1];svg+=`<line x1="${x-dx+bw}" x2="${x}" y1="${y(prev.b)}" y2="${y(prev.b)}" stroke="#b0c1bb" stroke-dasharray="3 2"/>`}let label=(p.total?'':p.v>0?'+':p.v<0?'−':'')+fmt(Math.abs(p.v)/1000,1);if(p.total&&p.v<0)label='−'+label;svg+=`<rect x="${x}" y="${t}" width="${bw}" height="${h}" rx="3" fill="${c}"/><text x="${x+bw/2}" y="${Math.max(12,t-5)}" text-anchor="middle">${label}</text><text x="${x+bw/2}" y="${bottom+15}" transform="rotate(50 ${x+bw/2} ${bottom+15})">${p.label}</text>`});return `<div class="waterfall">${svg}</svg></div><p class="micro">Значения над столбцами — тыс. ₽. Прокрутите график вправо, если факторов много.</p>`}
 function refreshPeriodCards(){let a=fact(first),b=fact(second);$('periodCards').innerHTML=[[monthLabel($('monthA').value),a],[monthLabel($('monthB').value),b]].map(([m,f])=>`<div class="period-card"><span class="micro">${m}</span><b class="${!f.financial?'':cls(f.profit)}">${!f.financial?'—':money(f.profit)}</b><span class="micro">${!f.financial?'Укажите выручку и расходы':'Прибыль за месяц'}</span></div>`).join('');}
@@ -568,7 +626,8 @@ if(!datesOK||errs.length){setWarn('factorWarn',datesOK?errs:[],[]);empty('factor
 let goalCandidates=[];function bounded(id,max=Infinity){return Math.min(max,Math.max(0,num($(id).value)))}
 function updateGoal(){if(active!=='goal')return;let f=fact(base);setWarn('goalWarn',f.errors,f.financial&&!f.costMixKnown?
  ['Оценка условная: расходы без разбивки считаются постоянными. Уточните структуру расходов перед решением.']:[]);if(f.expenseConflict){
-   setWarn('goalWarn',[expenseConflictText(f)],[]);
+   setWarn('goalWarn',[],[expenseConflictText(f)]);
+   $('goalWarn').classList.add('expense-conflict');
    empty('goalKPIs');
    $('goalResults').innerHTML=expenseBasisLink();
    showMobile('Разрыв до цели','—');
@@ -704,12 +763,20 @@ if(!target.capOn)start.capOn=false;
 const coverage=planCoverage(f);
  if(!f.funnel||f.x.totalLeadsOnly)coverage.sourceKeys='';
  start.oneOff=0;return {baseMonth:m,start,target,coverage,retention:{on:false,startClients:0,rateStart:0,rateEnd:0,freqStart:0,freqEnd:0}}}
-function renderPlanFields(){if(!planDraft){$('planFields').innerHTML='';$('retentionFields').innerHTML='';$('lockPlan').disabled=true;return}$('lockPlan').disabled=false;let d=planDraft,x=d.target,locked=!!activePlan,disabled=locked?'disabled':'';$('planFields').innerHTML='<div class="plan-targets">'+planGroups(x,d.retention).map(([name,keys],i)=>`<details ${i===0?'open':''}><summary>${name}</summary><div class="fields">${keys.map(k=>{let [label,unit,step]=controlDefs[k];if(k==='other'&&x.totalLeadsOnly)label='Входящие заявки';if(k==='attend'&&!x.bookingDetail)label='Конверсия обработанных заявок в продажу';let mult=unit==='%'?100:1,rate=['handle','book','attend','overall','ctr','leadCR','orgCR','orgVisitRate','orgLeadCR','orgDirectRate','returnRate'].includes(k);return `<div class="field"><label for="plan-${k}">${label}, ${unit}</label><input id="plan-${k}" data-plan-key="${k}" type="number" min="${['hNew','hRep'].includes(k)?.01:0}" ${rate?'max="100"':''} step="${countKeys.has(k)?1:'any'}" value="${+(x[k]*mult).toFixed(5)}" ${disabled||x[k+'Locked']?'disabled':''}>
- ${variableByRate[k]?`<label class="micro" for="plan-rub-${k}">Сумма в 12-м месяце, ₽</label><input id="plan-rub-${k}" data-plan-rub="${k}" type="number" min="0" step="any" inputmode="decimal" ${disabled}>`:''}<span class="micro">Исходно: ${fmt(d.start[k]*mult,2)} ${unit}</span></div>`}).join('')}</div></details>`).join('')+'</div>';$('retentionFields').innerHTML=`<details ${d.retention.on?'open':''}><summary>Удержание клиентов и рост активной базы</summary><label class="check"><input type="checkbox" id="retOn" ${d.retention.on?'checked':''} ${disabled}> <span>Моделировать активную базу накопительно</span></label><p class="note">Подходит, если клиенты покупают регулярно. База каждого следующего месяца = сохранившиеся клиенты + новые обслуженные клиенты. Укажите людей, а не количество покупок.</p>${d.retention.on?`<div class="fields">${[['startClients','Активных клиентов перед первым месяцем','чел.'],['rateStart','Удержание в начале плана','%'],['rateEnd','Целевое удержание','%'],['freqStart','Покупок на сохранившегося клиента в начале','шт.'],['freqEnd','Целевая частота покупок','шт.']].map(([k,l,u])=>`<div class="field"><label>${l}, ${u}</label><input data-ret-key="${k}" type="number" min="0" ${u==='%'?'max="100"':''} step="any" value="${+(d.retention[k]*(u==='%'?100:1)).toFixed(5)}" ${disabled}></div>`).join('')}</div>`:''}</details>`;$('lockPlan').disabled=locked||!d.target.modelVersion;$('retOn').onchange=e=>{d.retention.on=e.target.checked;renderPlanFields();updatePlan();queueSave()};$('planFields').querySelectorAll('[data-plan-key]').forEach(el=>el.oninput=()=>{if(el.value==='')return;let k=el.dataset.planKey,v=Number(el.value);if(!Number.isFinite(v))return;v=Math.min(1e14,Math.max(['hNew','hRep'].includes(k)?.01:0,v));if(countKeys.has(k))v=Math.round(v);if(el.max==='100')v=Math.min(100,v);if(variableByRate[k])setVariableExpense(d.target,k,v,false,0);
+function renderPlanFields(){if(!planDraft){$('planFields').innerHTML='';$('retentionFields').innerHTML='';$('lockPlan').disabled=true;return}$('lockPlan').disabled=false;let d=planDraft,x=d.target,locked=!!activePlan,disabled=locked?'disabled':'';$('planFields').innerHTML='<div class="plan-targets">'+planGroups(x,d.retention).map(([name,keys],i)=>`<details ${i===0?'open':''}><summary>${name}</summary><div class="fields">${keys.map(k=>{let [label,unit,step]=controlDefs[k];if(k==='other'&&x.totalLeadsOnly)label='Входящие заявки';if(k==='attend'&&!x.bookingDetail)label='Конверсия обработанных заявок в продажу';let mult=unit==='%'?100:1,rate=['handle','book','attend','overall','ctr','leadCR','orgCR','orgVisitRate','orgLeadCR','orgDirectRate','returnRate'].includes(k);return `<div class="field"><label for="plan-${k}">${label}, ${unit}</label><input id="plan-${k}" data-plan-key="${k}" type="number" min="${['hNew','hRep'].includes(k)?.01:0}" ${rate?'max="100"':''} step="${countKeys.has(k)?1:'any'}" value="${expenseInputValue(x[k]*mult)}" ${disabled||x[k+'Locked']?'disabled':''}>
+ ${variableByRate[k]?`<label class="micro" for="plan-rub-${k}">Сумма в 12-м месяце, ₽</label><input id="plan-rub-${k}" data-plan-rub="${k}" type="number" min="0" step="any" inputmode="decimal" ${disabled}>`:''}<span class="micro">Исходно: ${fmt(d.start[k]*mult,2)} ${unit}</span></div>`}).join('')}</div></details>`).join('')+'</div>';$('retentionFields').innerHTML=`<details ${d.retention.on?'open':''}><summary>Удержание клиентов и рост активной базы</summary><label class="check"><input type="checkbox" id="retOn" ${d.retention.on?'checked':''} ${disabled}> <span>Моделировать активную базу накопительно</span></label><p class="note">Подходит, если клиенты покупают регулярно. База каждого следующего месяца = сохранившиеся клиенты + новые обслуженные клиенты. Укажите людей, а не количество покупок.</p>${d.retention.on?`<div class="fields">${[['startClients','Активных клиентов перед первым месяцем','чел.'],['rateStart','Удержание в начале плана','%'],['rateEnd','Целевое удержание','%'],['freqStart','Покупок на сохранившегося клиента в начале','шт.'],['freqEnd','Целевая частота покупок','шт.']].map(([k,l,u])=>`<div class="field"><label>${l}, ${u}</label><input data-ret-key="${k}" type="number" min="0" ${u==='%'?'max="100"':''} step="any" value="${expenseInputValue(d.retention[k]*(u==='%'?100:1))}" ${disabled}></div>`).join('')}</div>`:''}</details>`;$('lockPlan').disabled=locked||!d.target.modelVersion;$('retOn').onchange=e=>{d.retention.on=e.target.checked;renderPlanFields();updatePlan();queueSave()};$('planFields').querySelectorAll('[data-plan-key]').forEach(el=>el.oninput=()=>{if(el.value==='')return;let k=el.dataset.planKey,v=Number(el.value);if(!Number.isFinite(v))return;v=Math.min(1e14,Math.max(['hNew','hRep'].includes(k)?.01:0,v));if(countKeys.has(k))v=Math.round(v);if(el.max==='100')v=Math.min(100,v);if(variableByRate[k])setVariableExpense(d.target,k,v,false,0);
  else d.target[k]=v/(controlDefs[k][1]==='%'?100:1);updatePlan();queueSave()});
- for(const el of $('planFields').querySelectorAll('[data-plan-rub]'))el.oninput=()=>{
-   const last=planRows(d).at(-1);
-   if(setVariableExpense(d.target,el.dataset.planRub,el.valueAsNumber,true,last.revenue)){updatePlan();queueSave();}
+ for(const el of $('planFields').querySelectorAll('[data-plan-rub]')){
+   const key=el.dataset.planRub;
+   el.oninput=()=>{
+     const last=planRows(d).at(-1);
+     if(setVariableExpense(d.target,key,el.valueAsNumber,true,last.revenue)){updatePlan();queueSave();}
+   };
+   el.onchange=()=>{el.value=expenseInputValue(planRows(d).at(-1).variable[variableByRate[key].result]);};
+ }
+ for(const el of $('planFields').querySelectorAll('[data-plan-key]'))el.onchange=()=>{
+   const key=el.dataset.planKey;
+   el.value=expenseInputValue(d.target[key]*(controlDefs[key][1]==='%'?100:1));
  };
  $('retentionFields').querySelectorAll('[data-ret-key]').forEach(el=>el.oninput=()=>{if(el.value==='')return;let k=el.dataset.retKey,v=Number(el.value);if(!Number.isFinite(v))return;d.retention[k]=k.startsWith('rate')?Math.max(0,Math.min(100,v))/100:Math.max(0,v);updatePlan();queueSave()})}
 function planRows(d){if(!d)return [];

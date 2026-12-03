@@ -43,7 +43,7 @@ try{
     assert.match(await page.locator('#baseKPIs').innerText(),/69\s999,33/);
     assert.match(await page.locator('#baseDetails .lineitem').filter({hasText:'Переменный ФОТ'}).textContent(),/283\s875,67/);
     await tab(page,'scenario');
-    await page.locator('#scenarioWarn').getByText(/Превышение: 3\s875 ₽/).waitFor();
+    await page.locator('#scenarioWarn').getByText(/выше общего итога на 3\s875 ₽/).waitFor();
     assert.equal(await page.locator('#scenarioKPIs .kpi strong').first().textContent(),'—');
     assert.equal(await page.locator('#saveScenario').isDisabled(),true);
     await page.locator('[data-loadsc]').click();
@@ -60,9 +60,9 @@ try{
     await page.locator('#dataStatus').getByText('Резервная копия загружена.').waitFor();
     await tab(page,'base');
     assert.deepEqual(await page.evaluate(()=>({...base})),{...baseline,varPay:283875.67});
-    await page.locator('#baseExpenseConflict').getByText(/Превышение: 3\s875 ₽/).waitFor();
+    await page.locator('#baseExpenseConflict').getByText(/выше общего итога на 3\s875 ₽/).waitFor();
     await tab(page,'goal');
-    await page.locator('#goalWarn').getByText(/Превышение: 3\s875 ₽/).waitFor();
+    await page.locator('#goalWarn').getByText(/выше общего итога на 3\s875 ₽/).waitFor();
     await page.locator('#goalResults [data-actual-expenses]').click();
     await fill(page,'a-varPay',280000.67);
     await page.waitForFunction(()=>!document.querySelector('#baseExpenseConflict').textContent);
