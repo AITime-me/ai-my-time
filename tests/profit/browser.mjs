@@ -3,7 +3,7 @@ const { chromium, devices } = await import(process.env.PROFIT_PLAYWRIGHT || 'pla
 
 const url = process.env.PROFIT_URL || 'https://aimytime.ru/profit';
 const browser = await chromium.launch({ executablePath: process.env.PROFIT_CHROMIUM || undefined });
-const facts = { newN:30, newR:111000, repN:60, repR:234000, otherR:10000, revenueTotal:355000, expenseTotal:175000 };
+const facts = { newN:30, newR:111000, repN:60, repR:234000, otherR:10000, revenueTotal:355000, expenseTotal:175000, rent:50000 };
 const checks = [];
 
 async function fill(page, id, value) {
@@ -80,6 +80,27 @@ try {
     await fill(page,'monthB','2026-12');
     await page.locator('#factorMethod').getByText(/Шепли/).waitFor();
     assert.match(await page.locator('#factorKPIs').innerText(),/5\s000/);
+    await tab(page,'base');
+    for (const [key,value] of Object.entries({
+      newN:33,newR:122100,repN:66,repR:257400,otherR:10000,
+      revenueTotal:389500,expenseTotal:177000,rent:52000,
+    })) await fill(page,'a-'+key,value);
+    await page.locator('#saveIndicator').getByText('Сохранено в этом браузере').waitFor();
+    await page.reload();
+    await page.locator('main:not([inert]) #a-newN').waitFor({state:'attached'});
+    await tab(page,'plan');
+    await page.locator('#planArchive [data-openplan]').click();
+    await page.locator('#planCompareMonth').selectOption('2026-12');
+    for (const [label,amount] of [
+      ['Количество первичных продаж',/10\s175/],
+      ['Количество повторных продаж',/21\s450/],
+      ['Аренда',/2\s000/],
+    ]) {
+      const row=page.locator('#planFactors .brow').filter({hasText:label});
+      assert.match(await row.innerText(),amount);
+    }
+    assert.match(await page.locator('#planFactors .lineitem').innerText(),/29\s625/);
+    assert.equal(await page.locator('#planFactors .status.error').count(),0);
     await tab(page,'base');
     await fill(page,'baseMonth','2026-11');
     await fill(page,'a-totalLeads',100);

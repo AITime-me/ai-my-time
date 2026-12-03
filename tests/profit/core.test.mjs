@@ -11,7 +11,12 @@ for (const [start, end] of [['attribution', 'drawWaterfall'], ['planRows', 'upda
   vm.runInContext(source.slice(source.indexOf('function '+start+'('), source.indexOf('function '+end+'(')), core);
 }
 vm.runInContext(source.slice(source.indexOf('function shiftMonth('), source.indexOf('const hasInput=')), core);
-const { fact, calc, reconcileChecks, attribution, planRows } = vm.runInContext('({ fact, calc, reconcileChecks, attribution, planRows })', core);
+for (const [start, end] of [['planCoverage', 'validateWorkspace'], ['canonical', 'planGroups'], ['makeDraft', 'renderPlanFields']]) {
+  vm.runInContext(source.slice(source.indexOf('function '+start+'('), source.indexOf('function '+end+'(')), core);
+}
+vm.runInContext("const scenarioTemplate=fact(blank()).x; const goodMonth=s=>/^\\d{4}-\\d{2}$/.test(s);", core);
+vm.runInContext(source.slice(source.indexOf('function validateScenario('),source.indexOf('function planCoverage(')),core);
+const { fact, calc, reconcileChecks, attribution, planRows, makeDraft, validateDraft } = vm.runInContext('({ fact, calc, reconcileChecks, attribution, planRows, makeDraft, validateDraft })', core);
 const blank = vm.runInContext('blank', core);
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} ≠ ${expected}`);
 const data = {
@@ -156,4 +161,57 @@ test('case matrix: unchanged scenario always matches compatible financial inputs
       }
     }
   }
+});
+
+test('plan-to-actual retains concrete volume and rent factors after a saved-plan round trip', () => {
+  const planBase={...data,materials:null,varPay:null,taxes:null,rent:50000};
+  const actual={...planBase,newN:33,newR:122100,repN:66,repR:257400,revenueTotal:389500,rent:52000,expenseTotal:177000};
+  core.inputs={'2026-11':planBase,'2026-12':actual};
+  vm.runInContext('periods=inputs',core);
+  const draft=makeDraft('2026-11');
+  const persisted=validateDraft(JSON.parse(JSON.stringify(draft)));
+  // Edit the base month after locking the plan: the locked plan retains its evidence.
+  core.inputs['2026-11']={revenueTotal:355000,expenseTotal:175000};
+  const row=planRows(persisted)[0];
+  const comparison=attribution(row.pf,row.actualFact);
+  assert.deepEqual(Array.from(comparison.rows,({label,v})=>[label,v]),[
+    ['Количество первичных продаж',11100],
+    ['Количество повторных продаж',23400],
+    ['Аренда',-2000],
+  ]);
+  close(comparison.rows.reduce((sum,r)=>sum+r.v,0),row.actual-row.plan);
+  assert.equal(row.pf.otherKnown,true);
+  assert.equal(row.pf.countsKnown,true);
+
+  const {coverage,...legacy}=persisted;
+  const before=planRows(validateDraft(legacy));
+  assert.deepEqual(Array.from(planRows(persisted),r=>[r.plan,r.revenue,r.expenses]),
+    Array.from(before,r=>[r.plan,r.revenue,r.expenses]));
+  assert.deepEqual(Array.from(attribution(before[0].pf,before[0].actualFact).rows,r=>r.label),
+    ['Общая выручка','Общие расходы']);
+});
+
+test('plan-to-actual uses measured paid leads but does not invent absent organic coverage', () => {
+  const baseFunnel={...data,totalLeads:100,handled:80,booked:40,soldLeads:30,paid:30,other:70};
+  const actual={...baseFunnel,totalLeads:110,handled:88,booked:44,soldLeads:33,paid:40,other:70,orgLeads:0,
+    newN:33,newR:122100,revenueTotal:366100,expenseTotal:175000};
+  core.inputs={'2026-11':baseFunnel,'2026-12':actual};
+  vm.runInContext('periods=inputs',core);
+  const row=planRows(makeDraft('2026-11'))[0];
+  assert.equal(row.pf.sourceKeys,'paid,other');
+  const q=attribution(row.pf,row.actualFact);
+  close(q.rows.find(r=>r.label==='Платные заявки').v,11100*(1-.25*(1+355000/366100)/2));
+  assert.ok(!q.rows.some(r=>r.label==='Органические заявки'));
+  close(q.rows.reduce((sum,r)=>sum+r.v,0),row.actual-row.plan);
+});
+
+test('plan coverage keeps missing revenue and costs unclassified', () => {
+  core.inputs={'2026-11':{...blank(),revenueTotal:355000,expenseTotal:175000}};
+  vm.runInContext('periods=inputs',core);
+  const row=planRows(makeDraft('2026-11'))[0];
+  assert.equal(row.pf.countsKnown,false);
+  assert.equal(row.pf.splitKnown,false);
+  assert.equal(row.pf.otherKnown,false);
+  assert.equal(row.pf.sourceKeys,'');
+  assert.equal(row.pf.costKeys.length,0);
 });
