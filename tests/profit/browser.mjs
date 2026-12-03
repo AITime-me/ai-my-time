@@ -8,7 +8,7 @@ const checks = [];
 
 async function fill(page, id, value) {
   const input = page.locator('#'+id);
-  await input.evaluate(el => { if(el.closest('details')) el.closest('details').open=true; });
+  await input.evaluate(el => { for (let parent=el.parentElement; parent; parent=parent.parentElement) if(parent.tagName==='DETAILS')parent.open=true; });
   await input.fill(String(value));
 }
 const tab = (page, name) => page.locator(`[data-tab="${name}"]`).click();
@@ -23,6 +23,9 @@ try {
   for (const device of ['Desktop Chrome', 'Pixel 7', 'iPhone 13']) {
     const context = await browser.newContext({...devices[device], defaultBrowserType:'chromium'});
     const page = await context.newPage();
+    if(process.env.PROFIT_LOCAL_HTML){
+      await page.route(url, r => r.fulfill({path:process.env.PROFIT_LOCAL_HTML,contentType:'text/html'}));
+    }
     page.setDefaultTimeout(10000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -90,12 +93,28 @@ try {
     for (const key of ['totalLeads','soldLeads','newR','repR']) await fill(page,'a-'+key,'');
     await tab(page,'scenario');
     await revenue(page,355000);
+    assert.match(await page.locator('#scenarioWarn').innerText(),/постоянными/);
+    await fill(page,'baselineNewCheck',4000);
+    await fill(page,'baselineRepCheck',4000);
+    await page.locator('#applyBaselineChecks').click();
+    await page.locator('#baselineChecksStatus').getByText(/не согласуются/).waitFor();
+    await revenue(page,355000);
+    await fill(page,'baselineNewCheck',3700);
+    await fill(page,'baselineRepCheck',3900);
+    await page.locator('#applyBaselineChecks').click();
+    await revenue(page,355000);
+    await fill(page,'num-newCheck',3800);
+    await revenue(page,358000);
     await fill(page,'num-newCheck',3700);
-    await fill(page,'num-repCheck',3900);
-    await revenue(page,700000);
     await fill(page,'num-newN',33);
     await fill(page,'num-repN',66);
-    await revenue(page,734500);
+    await revenue(page,389500);
+    await page.locator('#scenarioToPlan').click();
+    assert.equal(await page.evaluate(() => calc(planDraft.start).revenue),355000);
+    assert.equal(await page.evaluate(() => planRows(planDraft)[11].revenue),389500);
+    await tab(page,'goal');
+    assert.match(await page.locator('#goalWarn').innerText(),/условная/);
+    await tab(page,'scenario');
     if (device !== 'Desktop Chrome') {
       const slider = page.locator('#range-repN');
       await page.evaluate(() => document.activeElement?.blur());
@@ -111,7 +130,7 @@ try {
       assert.equal(await page.evaluate(() => document.activeElement?.type==='number'),false);
     }
     assert.deepEqual(errors,[]);
-    checks.push({device,control:389500,partialDefect:734500});
+    checks.push({device,control:389500,totalOnly:389500});
     await context.close();
   }
   console.log(JSON.stringify(checks));
