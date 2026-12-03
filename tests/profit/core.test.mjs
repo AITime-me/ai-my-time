@@ -255,3 +255,17 @@ test('rubles and percentage replace the same variable cost; growth uses the stor
   assert.equal(zero.wageZero,0);
   close(calc(zero).wages,35500);
 });
+
+test('an inconsistent expense split preserves entered amounts and the authoritative total', () => {
+  const f=fact({...blank(),revenueTotal:400000,expenseTotal:330000.67,rent:50000,varPay:283875.67});
+  assert.equal(f.expenseConflict,3875);
+  assert.equal(f.useExpenseDetail,false);
+  assert.equal(f.costMixKnown,false);
+  close(f.x.costRest,-3875);
+  close(calc(f.x).wages,283875.67);
+  close(calc(f.x).expenses,330000.67);
+  close(calc(f.x).profit,69999.33);
+  const mereFloat=fact({...blank(),expenseTotal:.3,rent:.1,varPay:.2});
+  assert.equal(mereFloat.expenseConflict,0);
+  close(calc(mereFloat.x).expenses,.3);
+});
