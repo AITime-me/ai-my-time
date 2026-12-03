@@ -16,7 +16,7 @@ for (const [start, end] of [['planCoverage', 'validateWorkspace'], ['canonical',
 }
 vm.runInContext("const scenarioTemplate=fact(blank()).x; const goodMonth=s=>/^\\d{4}-\\d{2}$/.test(s);", core);
 vm.runInContext(source.slice(source.indexOf('function validateScenario('),source.indexOf('function planCoverage(')),core);
-const { fact, calc, reconcileChecks, attribution, planRows, makeDraft, validateDraft } = vm.runInContext('({ fact, calc, reconcileChecks, attribution, planRows, makeDraft, validateDraft })', core);
+const { fact, calc, setVariableExpense, reconcileChecks, attribution, planRows, makeDraft, validateDraft } = vm.runInContext('({ fact, calc, setVariableExpense, reconcileChecks, attribution, planRows, makeDraft, validateDraft })', core);
 const blank = vm.runInContext('blank', core);
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-7, `${actual} ≠ ${expected}`);
 const data = {
@@ -214,4 +214,44 @@ test('plan coverage keeps missing revenue and costs unclassified', () => {
   assert.equal(row.pf.otherKnown,false);
   assert.equal(row.pf.sourceKeys,'');
   assert.equal(row.pf.costKeys.length,0);
+});
+
+test('refining factual expenses shifts amounts out of the residual without increasing the total', () => {
+  const basis={...data,expenseTotal:250000,materials:null,varPay:6745,taxes:null,rent:50000};
+  const f=fact(basis);
+  const revised=fact({...basis,varPay:177500,fixedPay:5000,materials:10000,taxes:5000});
+  assert.equal(revised.x.wageRate,.5);
+  close(revised.x.costRest,2500);
+  close(calc(f.x).expenses,250000);
+  close(calc(revised.x).expenses,250000);
+  close(revised.profit,f.profit);
+  assert.equal(f.costKeys.includes('fixedPay'),false);
+  assert.equal(revised.costKeys.includes('fixedPay'),true);
+  const conflict=fact({...basis,varPay:300000});
+  assert.equal(conflict.useExpenseDetail,false);
+  close(calc(conflict.x).expenses,250000);
+});
+
+test('rubles and percentage replace the same variable cost; growth uses the stored rates', () => {
+  const f=fact({...data,materials:10000,varPay:177500,taxes:5000,rent:50000,fixedPay:5000,expenseTotal:250000});
+  const forecast={...f.x};
+  for(const [key,result,amount] of [['matRate','materials',14200],['wageRate','wages',35500],['taxRate','tax',7100]]){
+    assert.ok(setVariableExpense(forecast,key,amount,true,data.revenueTotal));
+    close(calc(forecast)[result],amount);
+  }
+  assert.ok(setVariableExpense(forecast,'wageRate',50,false,data.revenueTotal));
+  close(calc(forecast).wages,177500);
+  close(forecast.costRest,2500);
+  const up=calc({...forecast,newN:33,repN:66});
+  close(up.revenue,389500);
+  close(up.wages,194750);
+  close(up.materials,15580);
+  close(up.tax,7790);
+  const zero={...forecast};
+  assert.ok(setVariableExpense(zero,'wageRate',5000,true,0));
+  assert.equal(zero.wageRate,0);
+  close(calc(zero).wages,5000);
+  assert.ok(setVariableExpense(zero,'wageRate',10,false,0));
+  assert.equal(zero.wageZero,0);
+  close(calc(zero).wages,35500);
 });
