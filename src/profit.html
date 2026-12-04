@@ -104,8 +104,28 @@ const groupsForm=[
 function expenseConflictText(f){
  return f.expenseConflict?`Статьи выше общего итога на ${money(f.expenseConflict)}. Прогноз прибыли приостановлен.`:'';
 }
+function revenueConflictText(f){
+ return f.revenueConflict?`Статьи выручки выше общего итога на ${money(f.revenueConflict)}. Статьи: ${money(f.detailedRevenue)} · итог: ${money(f.revenue)}. Исправьте сумму или очистите неподтверждённую статью.`:'';
+}
+function sourceConflictText(f){
+ return f.sourceConflict?`По источникам на ${fmt(f.sourceConflict)} заявок больше, чем всего. Разбивка не используется, общий итог сохранён.`:'';
+}
+function organicConflict(x){
+ return x.mode!=='volume'&&!x.totalLeadsOnly&&
+   (x.orgMode==='traffic'?x.orgVisitRate*x.orgLeadCR+x.orgDirectRate:x.orgMode==='reach'?x.orgCR:0)>1+EPS;
+}
+const organicWarning='Суммарная конверсия органического охвата выше 100%. Уменьшите конверсию переходов или прямых обращений.';
+function forecastIssues(f,x){
+ return [expenseConflictText(f)||(x?.costRest<-.005?'В сохранённом расчёте расходы не сходятся.':''),
+   revenueConflictText(f), x&&organicConflict(x)?organicWarning:'',
+   f.sourceConflict&&x&&x.mode!=='volume'&&!x.totalLeadsOnly?'Разбивка источников не сходится. Сбросьте сценарий, чтобы использовать общий поток заявок.':''].filter(Boolean);
+}
 function factExpenseRates(panel,d,lastExpense){
  const f=fact(d);
+ for(const field of panel.querySelectorAll('[data-input-conflict]')){
+   field.textContent=field.dataset.inputConflict==='source'?sourceConflictText(f):revenueConflictText(f);
+   field.hidden=!field.textContent;
+ }
  const alert=panel.querySelector('[data-expense-conflict]');
  if(alert){
    alert.textContent=!known(d.expenseTotal)?'':f.expenseConflict?
@@ -132,7 +152,7 @@ function factExpenseRates(panel,d,lastExpense){
 }
 const decimalInputFormat=new Intl.NumberFormat('en-US',{useGrouping:false,maximumFractionDigits:2});
 function expenseInputValue(value){return Number(decimalInputFormat.format(value));}
-function renderFacts(id,d,which){$(id).innerHTML=groupsForm.map((g,i)=>{const inner=`<p class="micro">${g.note||''}</p>${g.fields.some(([key])=>key==='varPay')?
+function renderFacts(id,d,which){$(id).innerHTML=groupsForm.map((g,i)=>{const inner=`<p class="micro">${g.note||''}</p>${g.fields.map(([key])=>({totalLeads:'source',paid:'source',orgLeads:'source',revenueTotal:'revenue',newR:'revenue'})[key]).filter(Boolean).slice(0,1).map(kind=>`<p class="expense-balance" data-input-conflict="${kind}" role="status" hidden></p>`).join('')}${g.fields.some(([key])=>key==='varPay')?
  `<p class="expense-balance" data-expense-conflict role="status"></p>
  <div class="expense-resolution" data-expense-resolution hidden>
  <p>Исправьте сумму или очистите неподтверждённую статью. Если верна сумма статей, подтвердите новый итог.</p>
@@ -223,11 +243,12 @@ function fact(d){
  const detailedExpenses=sumKeys(d,expenseKeys);
  const revenue=known(d.revenueTotal)?d.revenueTotal:detailedRevenue;
  const expenses=known(d.expenseTotal)?d.expenseTotal:detailedExpenses;
- const useRevenueDetail=detailedRevenue<=revenue+EPS;
+ const revenueConflict=known(d.revenueTotal)?Math.max(0,(Math.round(expenseInputValue(detailedRevenue)*100)-Math.round(expenseInputValue(revenue)*100))/100):0;
+ const useRevenueDetail=!revenueConflict;
  // Compare at currency precision; keep exact entered amounts and the authoritative total.
  const expenseConflict=known(d.expenseTotal)?Math.max(0,(Math.round(expenseInputValue(detailedExpenses)*100)-Math.round(expenseInputValue(expenses)*100))/100):0;
  const useExpenseDetail=!expenseConflict;
- if(!useRevenueDetail)notes.push('Разбивка выручки превышает итог. В расчёте используется только общая выручка.');
+ if(revenueConflict)notes.push(revenueConflictText({revenueConflict,detailedRevenue,revenue}));
  if(expenseConflict)notes.push(expenseConflictText({expenseConflict,detailedExpenses,expenses}));
  const saleRevenue=useRevenueDetail?num(d.newR):0, repeatRevenue=useRevenueDetail?num(d.repR):0;
  const otherR=useRevenueDetail?num(d.otherR):0;
@@ -258,7 +279,9 @@ function fact(d){
  const carry=Math.max(0,newN-same);
  const total=lead.total??0;
  const attributedLeads=sumKeys(d,['paid','orgLeads']);
- const canSplit=attributedLeads<=total && (!known(d.totalLeads)||sumKeys(d,['paid','other','orgLeads'])<=total);
+ const sourceConflict=known(d.totalLeads)?Math.max(0,sumKeys(d,['paid','other','orgLeads'])-total):0;
+ const canSplit=attributedLeads<=total&&!sourceConflict;
+ if(sourceConflict)notes.push(sourceConflictText({sourceConflict}));
  const paid=canSplit?num(d.paid):0,org=canSplit?num(d.orgLeads):0;
  const other=Math.max(0,total-paid-org);
  const funnel=lead.comparable&&total>0&&same<=newN;
@@ -268,11 +291,11 @@ function fact(d){
 if(lead.total!==null&&!funnel)notes.push('Воронка не согласована или неполна — прогноз использует число первичных продаж напрямую.');if(funnel&&!detailed&&lead.handled!==null)notes.push('Данные этапов воронки неполны или несогласованы; используется сквозная конверсия.');if((d.imp!==null||d.clicks!==null)&&!traffic)notes.push('Показы и переходы не согласованы с платными заявками — детализация платного трафика отключена.');let capValid=d.cap!==null&&num(d.cap)>0&&num(d.hNew)>0&&num(d.hRep)>0;let used=newN*num(d.hNew)+r*num(d.hRep);let capOn=capValid&&used<=num(d.cap)+EPS;if(capValid&&!capOn)notes.push('Фактические продажи превышают указанный ресурс часов; проверьте ввод. Ограничение не включено автоматически.');
 let orgKnown=canSplit&&known(d.orgLeads),orgReachOK=orgKnown&&num(d.orgReach)>0&&org<=d.orgReach,orgDetail=orgReachOK&&d.orgVisits!==null&&d.orgVia!==null&&num(d.orgVisits)>0&&d.orgVisits<=d.orgReach&&d.orgVia<=d.orgVisits&&d.orgVia<=org; if(d.orgReach!==null&&!orgReachOK)notes.push('Для расчёта влияния органического охвата нужны согласованные охват и число заявок.');if((d.orgVisits!==null||d.orgVia!==null)&&!orgDetail)notes.push('Органические переходы не детализированы — используется общая конверсия охвата в заявку.');let reachOK=traffic&&num(d.reach)>0&&d.reach<=d.imp;let repDetail=d.eligible!==null&&d.returning!==null&&d.repFromBase!==null&&num(d.eligible)>0&&d.returning<=d.eligible&&d.repFromBase>=d.returning&&d.repFromBase<=r&&(d.returning>0||d.repFromBase===0);if((d.eligible!==null||d.returning!==null||d.repFromBase!==null)&&!repDetail)notes.push('Данные клиентской базы неполны или несогласованы; повторные продажи моделируются общим количеством.');let x={modelVersion:1,baseNewCheck:newCheck,baseRepCheck:repCheck,costMixKnown,
  newCheckLocked:knownRevenue&&!newPriced&&revenueRest>EPS&&(!countsKnown||!useRevenueDetail),
- repCheckLocked:knownRevenue&&!repPriced&&revenueRest>EPS&&(!countsKnown||!useRevenueDetail),newN,repN:r,repDetail,repMode:'direct',eligible:num(d.eligible),returnRate:repDetail?d.returning/d.eligible:0,repFreq:repDetail&&d.returning?d.repFromBase/d.returning:0,repOther:repDetail?r-d.repFromBase:0,reach:num(d.reach),frequency:reachOK?d.imp/d.reach:0,reachOK,newCheck,repCheck,otherR,revenueRest:Math.abs(revenueRest)<EPS?0:revenueRest,costRest,matRate:revenue?cost('materials')/revenue:0,matZero:revenue?0:cost('materials'),wageRate:revenue?cost('varPay')/revenue:0,wageZero:revenue?0:cost('varPay'),taxRate:revenue?cost('taxes')/revenue:0,taxZero:revenue?0:cost('taxes'),fixedPay:cost('fixedPay'),rent:cost('rent'),ads:cost('ads'),fixedOther:cost('fixedOther'),contentCosts:cost('contentCosts'),otherE:cost('otherE'),paid,other,orgKnown,org,orgReachOK,orgDetail,orgMode:orgDetail?'traffic':orgReachOK?'reach':'direct',orgReach:num(d.orgReach),orgCR:orgReachOK?org/d.orgReach:0,orgVisitRate:orgDetail?d.orgVisits/d.orgReach:0,orgLeadCR:orgDetail?d.orgVia/d.orgVisits:0,orgDirectRate:orgDetail?(org-d.orgVia)/d.orgReach:0,carry:carry,overall:funnel?same/total:0,handle:detailed?num(d.handled)/total:1,book:detailed?(booked===null?1:lead.handled?booked/lead.handled:0):0,attend:detailed?(booked===null?(lead.processedConversion??0):booked?same/booked:0):0,imp:num(d.imp),ctr:traffic?num(d.clicks)/d.imp:0,leadCR:traffic?num(d.paid)/d.clicks:0,cpl:funnel&&paid?cost('ads')/paid:0,mode:funnel?(detailed?'detail':'overall'):'volume',adMode:'direct',traffic,capOn,totalLeadsOnly:known(d.totalLeads)&&(!canSplit||!hasSourceBreakdown(d)),bookingDetail:booked!==null,cap:num(d.cap),hNew:num(d.hNew)||1,hRep:num(d.hRep)||1,extra:0,oneOff:0};return {errors:[...new Set(errors)],notes,x,revenue,expenses,profit:revenue-expenses,funnel,detailed,traffic,capValid,capOn,used,lead,knownRevenue,knownExpenses,financial:knownRevenue&&knownExpenses,useRevenueDetail,useExpenseDetail,expenseConflict,detailedExpenses,
+ repCheckLocked:knownRevenue&&!repPriced&&revenueRest>EPS&&(!countsKnown||!useRevenueDetail),newN,repN:r,repDetail,repMode:'direct',eligible:num(d.eligible),returnRate:repDetail?d.returning/d.eligible:0,repFreq:repDetail&&d.returning?d.repFromBase/d.returning:0,repOther:repDetail?r-d.repFromBase:0,reach:num(d.reach),frequency:reachOK?d.imp/d.reach:0,reachOK,newCheck,repCheck,otherR,revenueRest:Math.abs(revenueRest)<EPS?0:revenueRest,costRest,matRate:revenue?cost('materials')/revenue:0,matZero:revenue?0:cost('materials'),wageRate:revenue?cost('varPay')/revenue:0,wageZero:revenue?0:cost('varPay'),taxRate:revenue?cost('taxes')/revenue:0,taxZero:revenue?0:cost('taxes'),fixedPay:cost('fixedPay'),rent:cost('rent'),ads:cost('ads'),fixedOther:cost('fixedOther'),contentCosts:cost('contentCosts'),otherE:cost('otherE'),paid,other,orgKnown,org,orgReachOK,orgDetail,orgMode:orgDetail?'traffic':orgReachOK?'reach':'direct',orgReach:num(d.orgReach),orgCR:orgReachOK?org/d.orgReach:0,orgVisitRate:orgDetail?d.orgVisits/d.orgReach:0,orgLeadCR:orgDetail?d.orgVia/d.orgVisits:0,orgDirectRate:orgDetail?(org-d.orgVia)/d.orgReach:0,carry:carry,overall:funnel?same/total:0,handle:detailed?num(d.handled)/total:1,book:detailed?(booked===null?1:lead.handled?booked/lead.handled:0):0,attend:detailed?(booked===null?(lead.processedConversion??0):booked?same/booked:0):0,imp:num(d.imp),ctr:traffic?num(d.clicks)/d.imp:0,leadCR:traffic?num(d.paid)/d.clicks:0,cpl:funnel&&paid?cost('ads')/paid:0,mode:funnel?(detailed?'detail':'overall'):'volume',adMode:'direct',traffic,capOn,totalLeadsOnly:known(d.totalLeads)&&(!canSplit||!hasSourceBreakdown(d)),bookingDetail:booked!==null,cap:num(d.cap),hNew:num(d.hNew)||1,hRep:num(d.hRep)||1,extra:0,oneOff:0};return {errors:[...new Set(errors)],notes,x,revenue,expenses,profit:revenue-expenses,funnel,detailed,traffic,capValid,capOn,used,lead,knownRevenue,knownExpenses,financial:knownRevenue&&knownExpenses,useRevenueDetail,useExpenseDetail,expenseConflict,detailedExpenses,revenueConflict,detailedRevenue,sourceConflict,
  countsKnown,newPriced,repPriced,estimatedCheck,costMixKnown,
  splitKnown:countsKnown&&useRevenueDetail&&known(d.newR)&&known(d.repR)&&
    (n>0||saleRevenue===0)&&(r>0||repeatRevenue===0)&&Math.abs(revenueRest)<EPS,
- sourceKeys:['paid','other','orgLeads'].filter(k=>known(d[k])).join(','),
+ sourceKeys:canSplit?['paid','other','orgLeads'].filter(k=>known(d[k])).join(','):'',
  costKeys:useExpenseDetail?expenseKeys.filter(k=>known(d[k])):[],
  otherKnown:known(d.otherR)&&useRevenueDetail}}
 function reconcileChecks(f, newCheck, repCheck){
@@ -347,7 +370,7 @@ function updateBase(){
  const value=(n,format=fmt)=>n===null?'—':format(n);
  const leadRevenueKnown=f.useRevenueDetail&&known(base.newR)&&base.newN>0;
  const costMixKnown=f.costMixKnown;
- const canEstimate=f.detailed&&lead.processedConversion!==null&&(leadRevenueKnown||f.estimatedCheck>0);
+ const canEstimate=!forecastIssues(f,f.x).length&&f.detailed&&lead.processedConversion!==null&&(leadRevenueKnown||f.estimatedCheck>0);
  const improved=canEstimate?calc({...f.x,handle:1}):null;
  const additional=improved?improved.revenue-q.revenue:null;
  let html='<h3>Что происходит с заявками</h3>'+
@@ -369,13 +392,16 @@ function updateBase(){
    item('Средний чек повторной покупки',actualMoney(f.useRevenueDetail&&known(base.repR)&&base.repN>0?f.x.repCheck:null))+
    item('Доля повторных продаж в выручке',f.knownRevenue&&f.revenue>0&&known(base.repR)&&f.useRevenueDetail?pct(base.repR/f.revenue):'—');
  if(f.traffic) html+=item('Доля переходов по рекламе',pct(f.x.ctr))+item('Доля переходов, ставших заявками',pct(f.x.leadCR));
- if(base.paid>0&&known(base.ads)&&f.funnel&&f.useExpenseDetail)html+=item('Стоимость платной заявки',money(f.x.cpl));
+ if(!f.sourceConflict&&base.paid>0&&known(base.ads)&&f.funnel&&f.useExpenseDetail)html+=item('Стоимость платной заявки',money(f.x.cpl));
  if(f.x.repDetail)html+=item('Доля вернувшихся клиентов базы',pct(f.x.returnRate))+item('Покупок на вернувшегося клиента',fmt(f.x.repFreq,2));
  if(f.capValid)html+=item('Использовано ресурса команды',pct(f.used/base.cap));
+ if(f.revenueConflict)html+='<details open><summary>Введённая разбивка выручки</summary>'+
+   [['newR','Первичные продажи'],['repR','Повторные продажи'],['otherR','Другая выручка']].map(([key,label])=>
+     item(label,actualMoney(known(base[key])?base[key]:null))).join('')+'</details>';
  $('baseDetails').innerHTML=html+'<details><summary>Структура фактических расходов</summary>'+
    expenseDetails(base,null,f)+'</details>';
  $('baseTree').innerHTML='';
- if(f.financial)renderTree('baseTree',f.x,q,false);
+ if(f.financial&&!f.revenueConflict)renderTree('baseTree',f.x,q,false);
  renderBackupHint();
  showMobile('Прибыль за месяц',actualMoney(profit));
 }
@@ -391,7 +417,7 @@ function setSliderUpper(k,upper) {
  $('upper-'+k).textContent=fmt(upper,1)+' '+unit;
 }
 function sliderRow(k){
- const [defaultLabel,unit]=controlDefs[k], label=k==='attend'&&!sc.bookingDetail?'Конверсия обработанных заявок в продажу':k==='other'&&sc.totalLeadsOnly?'Входящие заявки':defaultLabel, bounded=rateKeys.has(k), integer=countKeys.has(k);
+ const [defaultLabel,unit,step]=controlDefs[k], label=k==='attend'&&!sc.bookingDetail?'Конверсия обработанных заявок в продажу':k==='other'&&sc.totalLeadsOnly?'Входящие заявки':defaultLabel, bounded=rateKeys.has(k), integer=countKeys.has(k);
  const value=sc[k]*(unit==='%'?100:1), min=['hNew','hRep'].includes(k)?.01:0;
  const max=Math.min(1e14,sliderUpper(k,value));
  const cost=variableByRate[k];
@@ -402,7 +428,7 @@ function sliderRow(k){
        min="${min}" ${bounded?'max="100"':''} value="${expenseInputValue(value)}"><span class="unit">${unit}</span></div>
    </div>
    <input aria-label="${label}" type="range" id="range-${k}" data-k="${k}" data-type="range"
-     min="${min}" max="${max}" step="${integer?'1':'any'}" value="${value}">
+     min="${min?step:0}" max="${max}" step="${step}" value="${value}">
    ${cost?`<div class="inputline"><label for="rub-${k}">Сумма, ₽</label><input id="rub-${k}" aria-label="${label}, ₽" data-expense-rub="${k}" type="number" min="0" step="any" inputmode="decimal"></div>`:''}
    <div class="slider-scale"><span class="micro">${fmt(min,2)} ${unit}</span>
      <span class="micro" id="upper-${k}">${fmt(max,1)} ${unit}</span>
@@ -410,8 +436,8 @@ function sliderRow(k){
    </div>
  </div>`;
 }
-function syncScenarioExpenseRates(){
- const q=calc(sc);
+function syncScenarioExpenseRates(blocked){
+ const q=blocked?null:calc(sc);
  for(const [key,cost] of Object.entries(variableByRate)){
    const rub=$('rub-'+key), range=$('range-'+key),number=$('num-'+key);
    if(!rub)continue;
@@ -419,7 +445,8 @@ function syncScenarioExpenseRates(){
    if(rate>Number(range.max))setSliderUpper(key,sliderUpper(key,rate));
    if(number!==document.activeElement)number.value=expenseInputValue(rate);
    range.value=rate;
-   if(rub!==document.activeElement)rub.value=expenseInputValue(q[cost.result]);
+   rub.disabled=blocked;
+   if(rub!==document.activeElement)rub.value=q?expenseInputValue(q[cost.result]):'';
  }
 }
 function connectScenarioControls(){
@@ -435,7 +462,7 @@ function connectScenarioControls(){
    el.addEventListener('input',()=>{
      if(el.value===''||!Number.isFinite(el.valueAsNumber))return;
      const upper=rateKeys.has(k)?100:1e14;
-     const raw=Math.min(upper,Math.max(Number(range.min),el.valueAsNumber));
+     const raw=Math.min(upper,Math.max(Number(input.min),el.valueAsNumber));
      const value=countKeys.has(k)?Math.round(raw):raw;
      if(variableByRate[k])setVariableExpense(sc,k,value,false,0);
      else sc[k]=value/mult;
@@ -448,7 +475,7 @@ function connectScenarioControls(){
  });
  for(const el of panel.querySelectorAll('[data-expense-rub]')){
    el.oninput=()=>{
-     if(setVariableExpense(sc,el.dataset.expenseRub,el.valueAsNumber,true,calc(sc).revenue))refreshScenarioResults();
+     if(!forecastIssues(fact(base),sc).length&&setVariableExpense(sc,el.dataset.expenseRub,el.valueAsNumber,true,calc(sc).revenue))refreshScenarioResults();
    };
    el.onchange=()=>{el.value=expenseInputValue(calc(sc)[variableByRate[el.dataset.expenseRub].result]);};
  }
@@ -491,7 +518,19 @@ function renderScenario(){if(!initScenario()){ $('scenarioTree').innerHTML='';em
  };
  updateScenario()}
 function testLevers(x,q){let cases=[];const add=(label,fn)=>{let y=clone(x);fn(y);let v=calc(y).profit-q.profit;if(Number.isFinite(v))cases.push({label,v})};if(x.mode==='detail'){add('Обработка заявок +5 п. п.',y=>y.handle=Math.min(1,y.handle+.05));if(x.bookingDetail)add('Конверсия в запись +5 п. п.',y=>y.book=Math.min(1,y.book+.05));add(x.bookingDetail?'Доля состоявшихся записей +5 п. п.':'Конверсия обработанных заявок в продажу +5 п. п.',y=>y.attend=Math.min(1,y.attend+.05));}if(x.mode==='overall')add('Сквозная конверсия +5 п. п.',y=>y.overall=Math.min(1,y.overall+.05));if(x.mode==='volume')add('Первичные продажи +10%',y=>y.newN*=1.1);else{if(!x.totalLeadsOnly)add('Платные заявки +10% при прежнем бюджете',y=>{if(y.adMode==='direct')y.paid*=1.1;else if(y.adMode==='budget')y.cpl/=1.1;else if(y.adMode==='reach')y.reach*=1.1;else y.imp*=1.1});add(x.totalLeadsOnly?'Входящие заявки +10%':'Другие заявки +10%',y=>y.other*=1.1);if(x.orgKnown)add(x.orgMode==='direct'?'Органические заявки +10%':'Органический охват +10%',y=>{if(y.orgMode==='direct')y.org*=1.1;else y.orgReach*=1.1})}add('Средний чек обоих типов +10%',y=>{y.newCheck*=1.1;y.repCheck*=1.1});if(x.repMode==='base'){add('Возвращаемость базы +5 п. п.',y=>y.returnRate=Math.min(1,y.returnRate+.05));add('Частота повторных покупок +10%',y=>y.repFreq*=1.1);}else add('Повторные продажи +10%',y=>y.repN*=1.1);add(expenseNames.materials+' −2 п. п.',y=>y.matRate=Math.max(0,y.matRate-.02));add('Прочие постоянные расходы −10%',y=>y.fixedOther*=.9);if(x.capOn)add('Ресурс команды +10% без изменения затрат',y=>y.cap*=1.1);return cases.sort((a,b)=>b.v-a.v)}
-function updateScenario(){if(!sc)return;syncScenarioExpenseRates();const f=fact(base),q=calc(sc),diff=q.profit-f.profit;let notes=[];const revenueKnown=f.knownRevenue||sc.newCheck>0||sc.repCheck>0||sc.otherR>0;
+function updateScenario(){if(!sc)return;
+ const f=fact(base),issues=forecastIssues(f,sc);
+ renderSavedScenarios();
+ syncScenarioExpenseRates(issues.length>0);
+ if(issues.length){
+   setWarn('scenarioWarn',[],issues);
+   $('scenarioWarn').classList.add('expense-conflict');
+   for(const id of ['scenarioTree','scenarioDetails','levers'])$(id).innerHTML='';
+   $('scenarioKPIs').innerHTML=kpis([['Прибыль / мес.','—'],['Выручка','—'],['Расходы','—']]);
+   showMobile('Прогноз прибыли','—');
+   return;
+ }
+ const q=calc(sc),diff=q.profit-f.profit;let notes=[];const revenueKnown=f.knownRevenue||sc.newCheck>0||sc.repCheck>0||sc.otherR>0;
  const expenseBlocked=!!f.expenseConflict||sc.costRest<-.005;
  const expensesKnown=f.knownExpenses&&!expenseBlocked;
  const profitKnown=revenueKnown&&expensesKnown;
@@ -621,15 +660,15 @@ function refreshCompare(){first=getPeriod($('monthA').value);second=getPeriod($(
 function updateFactor(){if(active!=='factor')return;let a=fact(first),b=fact(second),same=$('monthA').value===$('monthB').value;refreshPeriodCards();let datesOK=validMonths();$('periodStatus').textContent=datesOK?'':same?'Выберите два разных месяца.':'Первый месяц должен быть раньше второго.';$('periodStatus').className='status'+(datesOK?'':' error');let errs=[...a.errors.map(e=>monthLabel($('monthA').value)+': '+e),...b.errors.map(e=>monthLabel($('monthB').value)+': '+e)];if(datesOK&&!hasInput(first)) errs.push('Введите показатели первого периода.');
 if(datesOK&&(!a.financial||!b.financial)) errs.push('Для сравнения укажите выручку и расходы за оба месяца.');
 if(datesOK&&!hasInput(second)) errs.push('Введите показатели второго периода.');
-if(!datesOK||errs.length){setWarn('factorWarn',datesOK?errs:[],[]);empty('factorKPIs');for(const id of ['periodMetrics','factorChart','factorRows','factorMethod'])$(id).textContent='';showMobile('Изменение прибыли','—');return;}let q=attribution(a,b),diff=b.profit-a.profit,sum=q.rows.reduce((s,z)=>s+z.v,0);showMobile('Изменение прибыли',signed(diff));$('factorKPIs').innerHTML=kpis([[monthLabel($('monthA').value),money(a.profit),cls(a.profit)],[monthLabel($('monthB').value),money(b.profit),cls(b.profit)],['Изменение прибыли',signed(diff),cls(diff),1],['Изменение выручки',signed(b.revenue-a.revenue),cls(b.revenue-a.revenue)]]);let notes=[];if(!q.split)notes.push(q.pooled?'Разбивка различается: сравниваются общий объём покупок и общая выручка на покупку.':'Разбивка различается: сравнивается выручка без неподтверждённых факторов.');
+if(!datesOK||errs.length){setWarn('factorWarn',datesOK?errs:[],[]);empty('factorKPIs');for(const id of ['periodMetrics','factorChart','factorRows','factorMethod'])$(id).textContent='';showMobile('Изменение прибыли','—');return;}let q=attribution(a,b),diff=b.profit-a.profit,sum=q.rows.reduce((s,z)=>s+z.v,0);showMobile('Изменение прибыли',signed(diff));$('factorKPIs').innerHTML=kpis([[monthLabel($('monthA').value),money(a.profit),cls(a.profit)],[monthLabel($('monthB').value),money(b.profit),cls(b.profit)],['Изменение прибыли',signed(diff),cls(diff),1],['Изменение выручки',signed(b.revenue-a.revenue),cls(b.revenue-a.revenue)]]);let notes=[];if(a.sourceConflict||b.sourceConflict)notes.push('Разбивка источников не согласована. Сравнивается общий поток, без отдельных вкладов источников.');if(!q.split)notes.push(q.pooled?'Разбивка различается: сравниваются общий объём покупок и общая выручка на покупку.':'Разбивка различается: сравнивается выручка без неподтверждённых факторов.');
  if(q.commonCosts<expenseKeys.length)notes.push('Статьи расходов сравниваются только там, где они заполнены в обоих месяцах.');if(q.mode==='overall')notes.push('Используется сквозная конверсия, поскольку не хватает сопоставимой разбивки этапов.');if(Math.abs(sum-diff)>.01||Math.abs(q.start-a.profit)>.01||Math.abs(q.end-b.profit)>.01)notes.push('Проверьте согласованность расчёта.');setWarn('factorWarn',[],notes);let m=[['Выручка',money(a.revenue),money(b.revenue)],['Расходы',money(a.expenses),money(b.expenses)],['Первичные продажи',fmt(a.x.newN),fmt(b.x.newN)],['Повторные продажи',fmt(a.x.repN),fmt(b.x.repN)]];if(a.x.orgKnown&&b.x.orgKnown)m.push(['Органические заявки',fmt(a.x.org),fmt(b.x.org)]);if(a.x.orgReachOK&&b.x.orgReachOK)m.push(['Органический охват',fmt(a.x.orgReach),fmt(b.x.orgReach)]);if(a.x.orgKnown&&b.x.orgKnown)m.push(['Расходы на органический контент',money(a.x.contentCosts),money(b.x.contentCosts)]);$('periodMetrics').innerHTML='<div class="divider"></div><h3>Фактические показатели</h3><div class="comparison-row head"><span>Показатель</span><span>'+monthLabel($('monthA').value)+'</span><span>'+monthLabel($('monthB').value)+'</span></div>'+m.map(z=>'<div class="comparison-row">'+z.map(t=>'<span>'+t+'</span>').join('')+'</div>').join('')+'<div class="divider"></div>'; $('factorChart').innerHTML=q.rows.length?drawWaterfall(q.rows,a.profit,b.profit):'<div class="empty">Изменений факторов нет.</div>';let sorted=q.rows.slice().sort((x,y)=>Math.abs(y.v)-Math.abs(x.v)),max=Math.max(1,...sorted.map(z=>Math.abs(z.v)));$('factorRows').innerHTML='<div class="divider"></div><h3>Вклад факторов, ₽</h3><div class="factor-bars">'+sorted.map(z=>`<div class="brow"><div class="label"><span>${z.label}</span><b class="${cls(z.v)}">${signed(z.v)}</b></div><div class="bar"><i class="${z.v<0?'neg':''}" style="width:${100*Math.abs(z.v)/max}%"></i></div></div>`).join('')+'</div>'+item('Суммарное изменение',signed(sum));$('factorMethod').textContent=(q.approx?'Оценка вклада методом Шепли по '+q.paths+' воспроизводимым порядкам подстановок. ':'Вклад рассчитан точным методом Шепли (усреднение по всем порядкам подстановки факторов). ')+'Сумма вкладов совпадает с изменением прибыли до округления. Для продаж, отсутствующих в одном периоде, используется чек другого периода. Модель распределяет изменение показателей; причинно-следственную связь она не доказывает.';}
 let goalCandidates=[];function bounded(id,max=Infinity){return Math.min(max,Math.max(0,num($(id).value)))}
 function updateGoal(){if(active!=='goal')return;let f=fact(base);setWarn('goalWarn',f.errors,f.financial&&!f.costMixKnown?
- ['Оценка условная: расходы без разбивки считаются постоянными. Уточните структуру расходов перед решением.']:[]);if(f.expenseConflict){
-   setWarn('goalWarn',[],[expenseConflictText(f)]);
+ ['Оценка условная: расходы без разбивки считаются постоянными. Уточните структуру расходов перед решением.']:[]);const issues=forecastIssues(f,f.x);if(issues.length){
+   setWarn('goalWarn',[],issues);
    $('goalWarn').classList.add('expense-conflict');
    empty('goalKPIs');
-   $('goalResults').innerHTML=expenseBasisLink();
+   $('goalResults').innerHTML=f.expenseConflict?expenseBasisLink():'';
    showMobile('Разрыв до цели','—');
    return;
  }if(!f.financial||f.errors.length){empty('goalKPIs');$('goalResults').innerHTML='';showMobile('Разрыв до цели','—');return}let target=bounded('target'),cost=bounded('targetCost'),p=bounded('goalCheck',1000)/100,r=bounded('goalRepeat',1000)/100,l=bounded('goalLead',1000)/100,cut=bounded('goalCut',100)/100,x=clone(f.x);x.extra=cost;let q=calc(x),gap=target-q.profit;showMobile('Разрыв до цели',money(Math.max(0,gap)));$('goalKPIs').innerHTML=kpis([['Прибыль в базе',money(f.profit),cls(f.profit)],['Цель',money(target),'',1],['Разрыв с учётом доп. расходов',money(Math.max(0,gap))]])+
@@ -721,10 +760,10 @@ $('exportData').onclick=exportOwn;$('archiveBackup').onclick=exportOwn;$('import
 document.addEventListener('click',openActualExpenses);
 document.addEventListener('input',e=>{if(e.target.closest('#scenarioFields,#tab-goal'))queueSave()});document.addEventListener('change',e=>{if(e.target.closest('#scenarioFields'))queueSave()});$('resetScenario').addEventListener('click',()=>setTimeout(queueSave,0));
 const uid=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
-function renderSavedScenarios(){let m=$('baseMonth').value,list=savedScenarios.filter(z=>z.month===m);const blocked=!!fact(base).expenseConflict||sc?.costRest<-.005;
+function renderSavedScenarios(){let m=$('baseMonth').value,list=savedScenarios.filter(z=>z.month===m);const blocked=forecastIssues(fact(base),sc).length>0;
  $('saveScenario').disabled=!sc||!sc.modelVersion||blocked;
- $('scenarioToPlan').disabled=!sc||!sc.modelVersion||!complete(base)||blocked;$('savedScenarios').innerHTML=list.length?'<h3 style="margin-top:15px">Сценарии этого месяца</h3>'+list.map(z=>`<div class="archive-row"><div><b>${esc(z.name)}</b><span class="micro">${money(calc(z.x).profit)} / мес.${z.x.modelVersion?'':' · прежний расчёт'}</span></div><div class="flex"><button class="btn" data-loadsc="${esc(z.id)}">Открыть</button><button class="btn" data-delsc="${esc(z.id)}">Удалить</button></div></div>`).join(''):'<p class="micro" style="margin-top:10px">Сохраните интересный вариант, чтобы вернуться к нему позже. Факт не изменится.</p>'}
-$('saveScenario').onclick=()=>{if(!sc?.modelVersion||fact(base).expenseConflict||sc.costRest<-.005)return;let name=prompt('Название сценария','Сценарий '+(savedScenarios.length+1));if(!name?.trim())return;savedScenarios.push({id:uid(),name:name.trim().slice(0,100),month:$('baseMonth').value,x:clone(sc)});$('scenarioSaved').textContent='Сценарий сохранён отдельно от факта.';renderSavedScenarios();queueSave()};$('savedScenarios').onclick=e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.loadsc){let z=savedScenarios.find(z=>z.id===b.dataset.loadsc);if(z){sc=clone(z.x);renderScenario();queueSave()}}if(b.dataset.delsc&&confirm('Удалить этот сценарий?')){savedScenarios=savedScenarios.filter(z=>z.id!==b.dataset.delsc);renderSavedScenarios();queueSave()}};
+ $('scenarioToPlan').disabled=!sc||!sc.modelVersion||!complete(base)||blocked;$('savedScenarios').innerHTML=list.length?'<h3 style="margin-top:15px">Сценарии этого месяца</h3>'+list.map(z=>`<div class="archive-row"><div><b>${esc(z.name)}</b><span class="micro">${forecastIssues(fact(base),z.x).length?'Расчёт приостановлен':money(calc(z.x).profit)+' / мес.'}${z.x.modelVersion?'':' · прежний расчёт'}</span></div><div class="flex"><button class="btn" data-loadsc="${esc(z.id)}">Открыть</button><button class="btn" data-delsc="${esc(z.id)}">Удалить</button></div></div>`).join(''):'<p class="micro" style="margin-top:10px">Сохраните интересный вариант, чтобы вернуться к нему позже. Факт не изменится.</p>'}
+$('saveScenario').onclick=()=>{if(!sc?.modelVersion||forecastIssues(fact(base),sc).length)return;let name=prompt('Название сценария','Сценарий '+(savedScenarios.length+1));if(!name?.trim())return;savedScenarios.push({id:uid(),name:name.trim().slice(0,100),month:$('baseMonth').value,x:clone(sc)});$('scenarioSaved').textContent='Сценарий сохранён отдельно от факта.';renderSavedScenarios();queueSave()};$('savedScenarios').onclick=e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.loadsc){let z=savedScenarios.find(z=>z.id===b.dataset.loadsc);if(z){sc=clone(z.x);renderScenario();queueSave()}}if(b.dataset.delsc&&confirm('Удалить этот сценарий?')){savedScenarios=savedScenarios.filter(z=>z.id!==b.dataset.delsc);renderSavedScenarios();queueSave()}};
 function eqnode(title,val,process,cl=''){return `<div class="eqnode ${cl}"><small>${title}</small><b>${val}</b>${process?`<div class="process">${process}</div>`:''}</div>`}
 const op=s=>`<div class="eqop">${s}</div>`, eq=(...items)=>`<div class="eqrow">${items.join('')}</div>`;
 function renderTree(id,x,q,forecast){
@@ -749,7 +788,7 @@ function openMonth(m){if(!goodMonth(m))return;$('baseMonth').value=m;loadBase();
 // A plan interpolates business inputs, never the profit itself. Fixed plans store the initial snapshot.
 function canonical(x){let y=clone(x),q=calc(y,false);if(y.adMode==='budget'){y.paid=q.paid;y.adMode='direct'}if(y.mode==='volume'){y.newN=q.newDemand;y.adMode='direct'}y.extra=num(y.extra);y.oneOff=num(y.oneOff);return y}
 function planGroups(x,ret){let g=[];if(x.mode==='volume')g.push(['Привлечение и продажи',['newN','ads']]);else if(x.totalLeadsOnly)g.push(['Работа с заявками',['other','ads',...(x.mode==='detail'?['handle',...(x.bookingDetail?['book']:[]),'attend']:['overall']),'carry']]);else{let paid=x.adMode==='reach'?['reach','frequency','ctr','leadCR']:x.adMode==='traffic'?['imp','ctr','leadCR']:['paid'];let org=x.orgMode==='traffic'?['orgReach','orgVisitRate','orgLeadCR','orgDirectRate']:x.orgMode==='reach'?['orgReach','orgCR']:['org'];g.push(['Привлечение и конверсии',[...paid,...(x.orgKnown?org:[]),'other','ads',...(x.mode==='detail'?['handle','book','attend']:['overall']),'carry']]);}g.push(['Повторные продажи и цены',[...(!ret.on?x.repMode==='base'?['eligible','returnRate','repFreq','repOther']:['repN']:[]),'newCheck','repCheck','otherR']]);g.push(['Расходы',['matRate','wageRate','taxRate','fixedPay','rent','fixedOther','contentCosts','otherE','extra','oneOff']]);if(x.capOn)g.push(['Мощность команды',['cap','hNew','hRep']]);return g}
-function makeDraft(m,useScenario=false){let f=periods[m]&&fact(periods[m]);if(!f||!f.financial||f.errors.length||f.expenseConflict||(useScenario&&sc?.costRest<-.005))return null;let start=canonical(f.x),target=useScenario&&sc&&m===$('baseMonth').value?canonical(sc):clone(start); // align input modes without silently changing starting amounts
+function makeDraft(m,useScenario=false){let f=periods[m]&&fact(periods[m]);if(!f||!f.financial||f.errors.length||forecastIssues(f,useScenario?sc:f.x).length)return null;let start=canonical(f.x),target=useScenario&&sc&&m===$('baseMonth').value?canonical(sc):clone(start); // align input modes without silently changing starting amounts
 if(useScenario&&sc?.modelVersion){
  const revised=reconcileChecks(f,sc.baseNewCheck,sc.baseRepCheck);
  if(revised)Object.assign(start,revised);
@@ -769,10 +808,11 @@ function renderPlanFields(){if(!planDraft){$('planFields').innerHTML='';$('reten
  for(const el of $('planFields').querySelectorAll('[data-plan-rub]')){
    const key=el.dataset.planRub;
    el.oninput=()=>{
+     if(!activePlan&&draftIssues(d).length)return;
      const last=planRows(d).at(-1);
      if(setVariableExpense(d.target,key,el.valueAsNumber,true,last.revenue)){updatePlan();queueSave();}
    };
-   el.onchange=()=>{el.value=expenseInputValue(planRows(d).at(-1).variable[variableByRate[key].result]);};
+   el.onchange=()=>{if(activePlan||!draftIssues(d).length)el.value=expenseInputValue(planRows(d).at(-1).variable[variableByRate[key].result]);};
  }
  for(const el of $('planFields').querySelectorAll('[data-plan-key]'))el.onchange=()=>{
    const key=el.dataset.planKey;
@@ -793,17 +833,41 @@ projected.newN=q.newN;projected.repN=q.repN;projected.paid=q.paid;projected.org=
    funnel,detailed:funnel&&x.mode==='detail',
    traffic:funnel&&['reach','traffic'].includes(x.adMode)&&q.paid>0
  };rows.push({m,plan:q.first,actual:valid?f.profit:null,revenue:q.revenue,expenses:q.expenses+x.oneOff,variable:q,news:q.newN,repeats:q.repN,activeClients:retained!==null?activeClients:null,ratio:q.ratio,pf,actualFact:valid?f:null,x});}return rows}
+function draftIssues(d){
+ if(!d)return [];
+ const f=fact(periods[d.baseMonth]||blank());
+ const issues=forecastIssues(f,d.target);
+ if(!issues.includes(organicWarning)&&d.target.orgMode==='traffic'){
+   for(let i=1;i<12;i++){
+     const t=i/12, blend=k=>d.start[k]+(d.target[k]-d.start[k])*t;
+     const x={...d.target,orgVisitRate:blend('orgVisitRate'),orgLeadCR:blend('orgLeadCR'),orgDirectRate:blend('orgDirectRate')};
+     if(organicConflict(x)){issues.push(organicWarning);break;}
+   }
+ }
+ return issues;
+}
 function updatePlan(){
  const m=planDraft?.baseMonth;
  $('planDates').textContent=m?'Исходные показатели: '+monthLabel(m)+'. Период планирования: '+monthLabel(shiftMonth(m,1))+' — '+monthLabel(shiftMonth(m,12))+'.':'';
  if(!planDraft){empty('planKPIs');$('planChart').innerHTML='';$('planTable').innerHTML='';$('planFactors').innerHTML='<p class="note">Сначала заполните исходный месяц.</p>';$('planCompareMonth').innerHTML='';
  const f=fact(base);
- $('planNotes').innerHTML=f.expenseConflict?`<p class="expense-conflict">${esc(expenseConflictText(f))}</p>`+expenseBasisLink():'';
- showMobile('Годовой план','—');return}let rows=planRows(planDraft);
+ $('planNotes').innerHTML=forecastIssues(f,f.x).map(message=>'<p class="expense-conflict">'+esc(message)+'</p>').join('')+(f.expenseConflict?expenseBasisLink():'');
+ showMobile('Годовой план','—');return}
+ const issues=activePlan?[]:draftIssues(planDraft);
+ $('lockPlan').disabled=!!activePlan||!planDraft.target.modelVersion||issues.length>0;
+ if(issues.length){
+   empty('planKPIs');
+   for(const id of ['planChart','planTable','planFactors','planCompareMonth'])$(id).innerHTML='';
+   $('planNotes').innerHTML=issues.map(message=>'<p class="expense-conflict">'+esc(message)+'</p>').join('');
+   for(const el of $('planFields').querySelectorAll('[data-plan-rub]')){el.value='';el.disabled=true;}
+   showMobile('Годовой план','—');
+   return;
+ }
+ let rows=planRows(planDraft);
  const last=rows.at(-1);
  for(const [key,cost] of Object.entries(variableByRate)){
    const rub=$('plan-rub-'+key),rate=$('plan-'+key);
-   if(rub&&rub!==document.activeElement)rub.value=expenseInputValue(last.variable[cost.result]);
+   if(rub){rub.disabled=!!activePlan;if(rub!==document.activeElement)rub.value=expenseInputValue(last.variable[cost.result]);}
    if(rate&&rate!==document.activeElement)rate.value=expenseInputValue(planDraft.target[key]*100);
  }
  let total=rows.reduce((s,z)=>s+z.plan,0),matched=rows.filter(z=>z.actual!==null),act=matched.reduce((s,z)=>s+z.actual,0),pt=matched.reduce((s,z)=>s+z.plan,0),delta=act-pt;let selected=$('planCompareMonth').value;$('planTitle').textContent=(activePlan?'Зафиксированный план':'Предварительный расчёт')+' · '+monthLabel(rows[0].m)+' — '+monthLabel(rows.at(-1).m);$('planKPIs').innerHTML=kpis([['Прибыль за 12 месяцев',money(total),cls(total),1],['Прибыль последнего месяца',money(rows.at(-1).plan),cls(rows.at(-1).plan)],['Факт за '+matched.length+' заполн. мес.',matched.length?money(act):'—'],['Отклонение за те же месяцы',matched.length?signed(delta):'—',matched.length?cls(delta):'']]);$('planChart').innerHTML=historyChart(rows,[{k:'plan',name:'План',c:'#247d70',d:true},{k:'actual',name:'Факт',c:'#6d789b'}]);$('planTable').innerHTML='<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Месяц</th><th>План прибыли</th><th>Факт</th><th>Отклонение</th></tr></thead><tbody>'+rows.map(z=>`<tr><td>${esc(monthLabel(z.m))}</td><td>${money(z.plan)}</td><td>${z.actual!==null?money(z.actual):'—'}</td><td class="${z.actual===null?'':cls(z.actual-z.plan)}">${z.actual!==null?signed(z.actual-z.plan):'—'}</td></tr>`).join('')+'</tbody></table></div><details><summary>Помесячные показатели плана</summary><div class="data-table-wrap"><table class="data-table"><thead><tr><th>Месяц</th><th>Первичные</th><th>Повторные</th><th>Выручка</th><th>Расходы</th>'+(planDraft.retention.on?'<th>Активная база</th>':'')+'</tr></thead><tbody>'+rows.map(z=>`<tr><td>${esc(monthLabel(z.m))}</td><td>${fmt(z.news,1)}</td><td>${fmt(z.repeats,1)}</td><td>${money(z.revenue)}</td><td>${money(z.expenses)}</td>${z.activeClients!==null?`<td>${fmt(z.activeClients,1)}</td>`:''}</tr>`).join('')+'</tbody></table></div></details>';$('planCompareMonth').innerHTML=rows.map(z=>`<option value="${z.m}">${esc(monthLabel(z.m))}${z.actual===null?' · нет факта':''}</option>`).join('');$('planCompareMonth').value=rows.some(z=>z.m===selected)?selected:matched.at(-1)?.m||rows[0].m;let notes=[];
@@ -812,8 +876,8 @@ if(!planDraft.target.costMixKnown)notes.push('Допущение: расходы
 notes.push('Показатели изменяются равномерными шагами до целевых значений в 12-м месяце. Сезонность не заложена; это сценарий, а не обещание результата.');if(rows.some(z=>z.ratio<1-EPS))notes.push('В некоторых месяцах спрос ограничен мощностью команды.');if(!planDraft.target.capOn)notes.push('Ограничение мощности не задано.');if(rows.some(z=>z.x.orgMode==='traffic'&&z.x.orgVisitRate*z.x.orgLeadCR+z.x.orgDirectRate>1+EPS))notes.push('Проверьте органические конверсии: суммарная доля выше 100%.');if(planDraft.target.newCheckLocked||planDraft.target.repCheckLocked)notes.push('Неразбитая выручка сохранена отдельно. Неизвестные чеки можно уточнить в исходном месяце.');
  $('planNotes').innerHTML=notes.map(esc).join(' ')+expenseBasisLink(planDraft.baseMonth)+
    '<details><summary>Структура расходов в 12-м месяце</summary>'+expenseDetails(null,last.x,last.variable)+'</details>';showMobile('Прибыль по плану за 12 мес.',money(total));renderPlanFactors(rows);}
-function renderPlanFactors(rows=planRows(planDraft)){let z=rows.find(z=>z.m===$('planCompareMonth').value);if(!activePlan){$('planFactors').innerHTML='<p class="note">Зафиксируйте план, чтобы сравнивать его с фактом.</p>';return}if(!z||!z.actualFact){$('planFactors').innerHTML='<p class="note">Фактические показатели этого месяца ещё не заполнены.</p>';return}let q=attribution(z.pf,z.actualFact),sum=q.rows.reduce((s,v)=>s+v.v,0),rowsSorted=q.rows.slice().sort((a,b)=>Math.abs(b.v)-Math.abs(a.v)),max=Math.max(1,...rowsSorted.map(z=>Math.abs(z.v)));$('planFactors').innerHTML=kpis([['План',money(z.plan)],['Факт',money(z.actual)],['Отклонение',signed(z.actual-z.plan),cls(z.actual-z.plan),1]])+'<div class="divider"></div>'+rowsSorted.map(v=>`<div class="brow"><div class="label"><span>${v.label}</span><b class="${cls(v.v)}">${signed(v.v)}</b></div><div class="bar"><i class="${v.v<0?'neg':''}" style="width:${100*Math.abs(v.v)/max}%"></i></div></div>`).join('')+item('Суммарное отклонение',signed(sum))+'<p class="note">План и факт сравниваются на сопоставимом уровне. Если в плане нет подтверждённой разбивки, сравниваются общие выручка и расходы, включая разовые затраты.</p>';if(Math.abs(sum-(z.actual-z.plan))>.01)$('planFactors').innerHTML+='<p class="status error">Проверьте согласованность расчёта.</p>'}
-function renderPlanPage(){let valid=monthKeys().filter(m=>complete(periods[m])&&!fact(periods[m]).expenseConflict);if(!planDraft&&valid.length){let m=valid.includes($('baseMonth').value)?$('baseMonth').value:valid.at(-1);planDraft=makeDraft(m)}let choices=[...new Set([...valid,...(planDraft?[planDraft.baseMonth]:[])])].sort().reverse();$('planBase').innerHTML=choices.length?choices.map(m=>`<option value="${m}">${esc(monthLabel(m))}</option>`).join(''):'<option value="">Нет заполненных месяцев</option>';$('planBase').value=planDraft?.baseMonth||choices[0]||'';$('planBase').disabled=!choices.length;$('planReset').disabled=!choices.length;$('planFromScenario').disabled=!sc||!sc.modelVersion||!complete(base);$('planInputStatus').textContent=activePlan?'План зафиксирован. Новый план не заменит сохранённый.':!choices.length?'Укажите выручку и расходы за исходный месяц в разделе «Показатели».':'';$('planArchive').innerHTML=plans.length?plans.slice().reverse().map(z=>`<div class="archive-row"><div><b>${esc(monthLabel(shiftMonth(z.draft.baseMonth,1)))} — ${esc(monthLabel(shiftMonth(z.draft.baseMonth,12)))}</b><span class="micro">${money(planRows(z.draft).reduce((s,r)=>s+r.plan,0))} за 12 мес.</span></div><div class="flex"><button class="btn" data-openplan="${esc(z.id)}">Открыть</button><button class="btn" data-delplan="${esc(z.id)}">Удалить</button></div></div>`).join(''):'<p class="note">Пока нет зафиксированных планов.</p>';renderPlanFields();updatePlan()}
+function renderPlanFactors(rows){if(!activePlan){$('planFactors').innerHTML='<p class="note">Зафиксируйте план, чтобы сравнивать его с фактом.</p>';return}const z=(rows??planRows(planDraft)).find(row=>row.m===$('planCompareMonth').value);if(!z||!z.actualFact){$('planFactors').innerHTML='<p class="note">Фактические показатели этого месяца ещё не заполнены.</p>';return}let q=attribution(z.pf,z.actualFact),sum=q.rows.reduce((s,v)=>s+v.v,0),rowsSorted=q.rows.slice().sort((a,b)=>Math.abs(b.v)-Math.abs(a.v)),max=Math.max(1,...rowsSorted.map(z=>Math.abs(z.v)));$('planFactors').innerHTML=kpis([['План',money(z.plan)],['Факт',money(z.actual)],['Отклонение',signed(z.actual-z.plan),cls(z.actual-z.plan),1]])+'<div class="divider"></div>'+rowsSorted.map(v=>`<div class="brow"><div class="label"><span>${v.label}</span><b class="${cls(v.v)}">${signed(v.v)}</b></div><div class="bar"><i class="${v.v<0?'neg':''}" style="width:${100*Math.abs(v.v)/max}%"></i></div></div>`).join('')+item('Суммарное отклонение',signed(sum))+'<p class="note">План и факт сравниваются на сопоставимом уровне. Если в плане нет подтверждённой разбивки, сравниваются общие выручка и расходы, включая разовые затраты.</p>';if(Math.abs(sum-(z.actual-z.plan))>.01)$('planFactors').innerHTML+='<p class="status error">Проверьте согласованность расчёта.</p>'}
+function renderPlanPage(){let valid=monthKeys().filter(m=>complete(periods[m])&&!forecastIssues(fact(periods[m]),null).length);if(!planDraft&&valid.length){let m=valid.includes($('baseMonth').value)?$('baseMonth').value:valid.at(-1);planDraft=makeDraft(m)}let choices=[...new Set([...valid,...(planDraft?[planDraft.baseMonth]:[])])].sort().reverse();$('planBase').innerHTML=choices.length?choices.map(m=>`<option value="${m}">${esc(monthLabel(m))}</option>`).join(''):'<option value="">Нет заполненных месяцев</option>';$('planBase').value=planDraft?.baseMonth||choices[0]||'';$('planBase').disabled=!choices.length;$('planReset').disabled=!choices.length;$('planFromScenario').disabled=!sc||!sc.modelVersion||!complete(base)||forecastIssues(fact(base),sc).length>0;$('planInputStatus').textContent=activePlan?'План зафиксирован. Новый план не заменит сохранённый.':!choices.length?'Укажите выручку и расходы за исходный месяц в разделе «Показатели».':'';$('planArchive').innerHTML=plans.length?plans.slice().reverse().map(z=>`<div class="archive-row"><div><b>${esc(monthLabel(shiftMonth(z.draft.baseMonth,1)))} — ${esc(monthLabel(shiftMonth(z.draft.baseMonth,12)))}</b><span class="micro">${money(planRows(z.draft).reduce((s,r)=>s+r.plan,0))} за 12 мес.</span></div><div class="flex"><button class="btn" data-openplan="${esc(z.id)}">Открыть</button><button class="btn" data-delplan="${esc(z.id)}">Удалить</button></div></div>`).join(''):'<p class="note">Пока нет зафиксированных планов.</p>';renderPlanFields();updatePlan()}
 function approveReplacingDraft(){
  if(!planDraft||activePlan)return true;
  const clean=makeDraft(planDraft.baseMonth);
@@ -834,7 +898,7 @@ $('planBase').onchange=()=>{if(!replaceDraft($('planBase').value))$('planBase').
 $('planReset').onclick=()=>replaceDraft($('planBase').value);
 $('planFromScenario').onclick=()=>{if(sc)replaceDraft($('baseMonth').value,true);};
 $('scenarioToPlan').onclick=()=>{if(sc?.modelVersion&&replaceDraft($('baseMonth').value,true))showTab('plan');};
-$('lockPlan').onclick=()=>{if(!planDraft?.target.modelVersion||activePlan)return;let d=validateDraft(planDraft);if(d.retention.on&&d.retention.startClients<=0&&!confirm('Начальная активная база равна нулю. Зафиксировать такой план?'))return;let id=uid();plans.push({id,draft:clone(d)});activePlan=id;planDraft=clone(d);$('planSaved').textContent='План зафиксирован отдельно от фактических данных.';renderPlanPage();queueSave()};$('planCompareMonth').onchange=()=>renderPlanFactors();$('planArchive').onclick=e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.openplan){let z=plans.find(z=>z.id===b.dataset.openplan);if(z&&approveReplacingDraft()){activePlan=z.id;planDraft=clone(z.draft);renderPlanPage();queueSave()}}if(b.dataset.delplan&&confirm('Удалить зафиксированный план? Фактические показатели останутся.')){plans=plans.filter(z=>z.id!==b.dataset.delplan);if(activePlan===b.dataset.delplan){activePlan=null;planDraft=null}renderPlanPage();queueSave()}};
+$('lockPlan').onclick=()=>{if(!planDraft?.target.modelVersion||activePlan||draftIssues(planDraft).length)return;let d=validateDraft(planDraft);if(d.retention.on&&d.retention.startClients<=0&&!confirm('Начальная активная база равна нулю. Зафиксировать такой план?'))return;let id=uid();plans.push({id,draft:clone(d)});activePlan=id;planDraft=clone(d);$('planSaved').textContent='План зафиксирован отдельно от фактических данных.';renderPlanPage();queueSave()};$('planCompareMonth').onchange=()=>renderPlanFactors();$('planArchive').onclick=e=>{let b=e.target.closest('button');if(!b)return;if(b.dataset.openplan){let z=plans.find(z=>z.id===b.dataset.openplan);if(z&&approveReplacingDraft()){activePlan=z.id;planDraft=clone(z.draft);renderPlanPage();queueSave()}}if(b.dataset.delplan&&confirm('Удалить зафиксированный план? Фактические показатели останутся.')){plans=plans.filter(z=>z.id!==b.dataset.delplan);if(activePlan===b.dataset.delplan){activePlan=null;planDraft=null}renderPlanPage();queueSave()}};
 // Product links are populated by the existing site at integration time. No guessed public routes.
 
 

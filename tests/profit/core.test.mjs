@@ -269,3 +269,56 @@ test('an inconsistent expense split preserves entered amounts and the authoritat
   assert.equal(mereFloat.expenseConflict,0);
   close(calc(mereFloat.x).expenses,.3);
 });
+
+test('conflicting source counts keep totals and do not create source contributions', () => {
+  const a = {...data, totalLeads:100, handled:80, soldLeads:20, paid:40, other:40, orgLeads:20};
+  const b = {...a, paid:90};
+  const f = fact(b);
+  assert.equal(f.sourceConflict,50);
+  assert.equal(f.sourceKeys,'');
+  assert.equal(f.x.totalLeadsOnly,true);
+  assert.equal(calc(f.x).leads,100);
+  assert.equal(b.paid,90);
+  const result = attribution(fact(a),f);
+  assert.ok(result.rows.every(row=>Math.abs(row.v)<.01));
+  assert.ok(result.rows.every(row=>!row.keys?.includes('paid')&&!row.keys?.includes('org')));
+});
+
+test('revenue discrepancy preserves entered amounts, totals and factual profit', () => {
+  const entered = {...data,newR:130000};
+  const f = fact(entered);
+  assert.equal(f.revenueConflict,19000);
+  assert.equal(f.detailedRevenue,374000);
+  assert.equal(f.revenue,355000);
+  assert.equal(f.profit,180000);
+  assert.equal(entered.newR,130000);
+  assert.equal(f.splitKnown,false);
+  assert.equal(attribution(fact(data),f).rows.reduce((s,row)=>s+row.v,0),0);
+});
+
+test('organic conversion combines both routes and restored fields remain editable', () => {
+ const x = {...fact({...data,totalLeads:100,handled:80,soldLeads:20}).x,totalLeadsOnly:false,
+   orgMode:'traffic',orgReach:100,orgVisitRate:1,orgLeadCR:1,orgDirectRate:.5};
+ const issues = vm.runInContext('forecastIssues',core);
+ const check = vm.runInContext('validateScenario',core);
+ assert.equal(issues(fact(data),check(x)).length,1);
+ assert.equal(check(x).orgDirectRate,.5);
+ assert.equal(issues(fact(data),{...x,orgDirectRate:0}).length,0);
+ assert.equal(issues(fact(data),{...x,totalLeadsOnly:true}).length,0);
+});
+
+test('a new annual draft rejects invalid source scenarios and invalid intermediate months', () => {
+  const month='2026-11';
+  const entered={...data,totalLeads:100,handled:80,soldLeads:20,paid:40,other:40,orgLeads:20};
+  core.testMonth=month;
+  core.testPeriod=entered;
+  vm.runInContext('periods[testMonth]=testPeriod;',core);
+  const start={...fact(entered).x,orgMode:'traffic',orgVisitRate:.8,orgLeadCR:1,orgDirectRate:.2};
+  const target={...start,orgVisitRate:1,orgLeadCR:.8};
+  vm.runInContext(source.slice(source.indexOf('function draftIssues('),source.indexOf('function updatePlan(')),core);
+  const validation=vm.runInContext('draftIssues',core);
+  assert.equal(validation({baseMonth:month,start,target}).length,1);
+  assert.equal(validation({baseMonth:month,start,target:{...target,orgDirectRate:0}}).length,0);
+  core.testScenario={...target,orgDirectRate:.3};
+  assert.equal(vm.runInContext('sc=testScenario; makeDraft(testMonth,true)',core),null);
+});
