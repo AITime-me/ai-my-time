@@ -322,3 +322,66 @@ test('a new annual draft rejects invalid source scenarios and invalid intermedia
   core.testScenario={...target,orgDirectRate:.3};
   assert.equal(vm.runInContext('sc=testScenario; makeDraft(testMonth,true)',core),null);
 });
+
+const goalStart=source.indexOf('function goalTotals(');
+vm.runInContext(source.slice(goalStart,source.indexOf('function goalValue(')),core);
+const {solveGoal,goalTotals}=vm.runInContext('({solveGoal,goalTotals})',core);
+
+test('goal separates new spending from required net profit and does not recommend losses',()=>{
+ const raw={...blank(),newN:10,newR:100000,repN:0,repR:0,otherR:0,revenueTotal:100000,expenseTotal:50000};
+ const f=fact(raw);
+ assert.deepEqual({...goalTotals(f.profit,1000000,100000)},{gain:950000,effect:1050000});
+ const solved=solveGoal(f,raw,1000000,100000);
+ const direct=solved.results.find(r=>r.metrics[0].key==='newN');
+ assert.ok(direct.reached);
+ assert.equal(direct.y.newN,115);
+ assert.equal(direct.q.profit,1000000);
+ close(calc(direct.y).profit,direct.q.profit);
+ assert.equal(direct.y.extra,100000);
+ assert.equal(f.costMixKnown,false);
+ const capped=solveGoal(f,raw,1000000,100000,{lead:10,check:10,repeat:0});
+ assert.ok(capped.results.every(r=>!r.reached));
+ assert.ok(capped.results.every(r=>r.q.profit<=f.profit));
+});
+
+test('goal reports capacity, negative contribution and cost-specific reductions',()=>{
+ const raw={...blank(),newN:10,newR:1000,repN:0,repR:0,otherR:0,revenueTotal:1000,expenseTotal:1200,
+  materials:1100,fixedOther:100,varPay:0,taxes:0,cap:10,hNew:1,hRep:1};
+ const f=fact(raw),solved=solveGoal(f,raw,500,0);
+ assert.equal(solved.results.find(r=>r.metrics[0].key==='newN').reached,false);
+ assert.match(solved.results.find(r=>r.metrics[0].key==='newCheck').reason,/положительного вклада/);
+ const cutting=solved.results.find(r=>r.metrics[0].key==='fixedOther');
+ assert.equal(cutting.y.fixedOther,0);
+ assert.equal(cutting.q.profit,-100);
+ assert.equal(cutting.reached,false);
+});
+
+test('goal charges advertising only on additional paid applications by opt-in',()=>{
+ const raw={...data,totalLeads:100,handled:80,soldLeads:20,paid:40,other:40,orgLeads:20,ads:10000};
+ const f=fact(raw);
+ const candidate=paid=>solveGoal(f,raw,f.profit+40000,0,{paid}).results.find(r=>r.name==='Увеличить входящие заявки');
+ assert.ok(candidate(false).reached&&candidate(true).reached);
+ assert.equal(candidate(false).y.ads,10000);
+ assert.equal(candidate(false).y.paid,40);
+ const selected=candidate(true);
+ close(selected.y.ads-10000,(selected.y.paid-40)*250);
+ assert.equal(solveGoal(f,raw,f.profit+40000,0).results.filter(r=>r.name==='Конверсия в запись').length,0);
+});
+
+test('paid and organic reach retain offsetting contributions on a pooled average check',()=>{
+ const base={...blank(),newN:20,repN:10,otherR:2000,revenueTotal:32000,expenseTotal:10000,
+  totalLeads:100,handled:80,soldLeads:20,paid:40,other:40,orgLeads:20,reach:100,imp:200,clicks:80,
+  orgReach:100,orgVisits:50,orgVia:10};
+ const next={...base,reach:200,imp:400,orgReach:200};
+ for(const full of [false,true]){
+   const detail=full?{newR:20000,repR:10000}:{};
+   const a=fact({...base,...detail}),b=fact({...next,...detail});
+   const q=attribution(a,b);
+   close(q.start,a.profit);
+   close(q.end,b.profit);
+   close(q.rows.reduce((sum,r)=>sum+r.v,0),0);
+   assert.ok(q.rows.some(r=>r.keys.includes('reach')&&r.v>0));
+   assert.ok(q.rows.some(r=>r.keys.includes('ctr')&&r.v<0));
+   assert.ok(q.rows.some(r=>r.keys.includes('orgReach')&&r.v>0));
+ }
+});
