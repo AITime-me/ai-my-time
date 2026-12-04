@@ -385,3 +385,45 @@ test('paid and organic reach retain offsetting contributions on a pooled average
    assert.ok(q.rows.some(r=>r.keys.includes('orgReach')&&r.v>0));
  }
 });
+
+test('a direct-sales goal remains a direct-sales annual plan starting from factual sales',()=>{
+ const month='2026-12';
+ const raw={...blank(),revenueTotal:100000,expenseTotal:50000,newN:10,newR:100000,repN:0,repR:0,otherR:0,
+   totalLeads:100,handled:80,soldLeads:10,paid:40,other:40,orgLeads:20};
+ const f=fact(raw);
+ assert.equal(f.x.mode,'detail');
+ const candidate=solveGoal(f,raw,1000000,100000).results.find(r=>r.metrics[0].key==='newN');
+ assert.equal(candidate.y.mode,'volume');
+ core.testMonth=month;core.testPeriod=raw;core.testScenario=candidate.y;
+ const draft=vm.runInContext(`periods[testMonth]=testPeriod;sc=testScenario;
+   globalThis.document={getElementById:()=>({value:testMonth})};makeDraft(testMonth,true)`,core);
+ const resumed=validateDraft(JSON.parse(JSON.stringify(draft)));
+ assert.equal(resumed.start.mode,'volume');
+ assert.equal(resumed.target.mode,'volume');
+ assert.equal(calc(resumed.start).newN,10);
+ close(calc(resumed.start).profit,50000);
+ const last=planRows(resumed).at(-1);
+ assert.equal(last.news,115);
+ assert.equal(last.revenue,candidate.q.revenue);
+ assert.equal(last.expenses,candidate.q.expenses);
+ assert.equal(last.plan,1000000);
+});
+
+test('undisclosed other revenue is not a change in check or other revenue',()=>{
+ const raw={...blank(),revenueTotal:32000,expenseTotal:10000,newN:20,repN:10,
+   totalLeads:100,handled:80,soldLeads:20,paid:40,other:40,orgLeads:20};
+ const pairs=[
+   [{...raw,otherR:2000},{...raw,otherR:null}],
+   [{...raw,otherR:2000,newR:20000,repR:10000},{...raw,otherR:null,newR:22000,repR:10000}]
+ ];
+ for(const [before,after] of pairs){
+   const q=attribution(fact(before),fact(after));
+   assert.equal(q.rows.length,0);
+   close(q.start,22000);
+   close(q.end,22000);
+ }
+ const changed=attribution(fact({...raw,otherR:2000}),fact({...raw,otherR:null,revenueTotal:35000}));
+ assert.equal(changed.rows.length,1);
+ assert.equal(changed.rows[0].label,'Средний чек (расчётный)');
+ close(changed.rows[0].v,3000);
+});

@@ -53,6 +53,19 @@ try{
    assert.equal(await page.locator('#num-extra').inputValue(),'100000');
    assert.ok(await page.locator('.goal-changed').count()>=2);
    assert.match(await page.locator('#scenarioFields').innerText(),/Ограничения.*1\s100%/);
+   assert.doesNotMatch(await page.locator('#scenarioFields').innerText(),/Нет согласованных данных воронки/);
+   const delta=page.locator('#scenarioKPIs .kpi').filter({has:page.getByText('Условный прирост',{exact:true})});
+   assert.match(await delta.innerText(),/950\s*000/);
+   await page.locator('#scenarioToPlan').click();
+   await page.locator('#tab-plan').waitFor();
+   const monthly=await page.evaluate(()=>{
+     const last=planRows(planDraft).at(-1);
+     return {mode:planDraft.target.mode,sales:last.news,profit:last.plan,revenue:last.revenue,expenses:last.expenses};
+   });
+   assert.deepEqual(monthly,{mode:'volume',sales:115,profit:1000000,revenue:1150000,expenses:150000});
+   assert.match(await page.locator('#planKPIs').innerText(),/Прибыль последнего месяца\s*1\s*000\s*000/);
+   await tab('scenario');
+
    await page.locator('#saveIndicator').getByText('Сохранено в этом браузере').waitFor();
    await page.reload();
    await page.locator('#a-revenueTotal').waitFor();
@@ -77,6 +90,16 @@ try{
    const traffic=page.locator('#periodMetrics');
    assert.match(await traffic.innerText(),/Платный охват · в модели/);
    assert.match(await traffic.innerText(),/Стоимость платной заявки · для сравнения/);
+   await page.evaluate(()=>{
+     const one='2026-09',two='2026-10';
+     const common={...blank(),revenueTotal:32000,expenseTotal:10000,newN:20,repN:10};
+     periods[one]={...common,otherR:2000};
+     periods[two]={...common};
+     refreshCompare();
+   });
+   assert.match(await page.locator('#factorChart').innerText(),/Изменений факторов нет/);
+   assert.doesNotMatch(await factors.innerText(),/Средний чек|Остальная выручка/);
+
    assert.deepEqual(errors,[]);
    console.log(profile,'goal → scenario → reload → goal OK');
    await page.close();
